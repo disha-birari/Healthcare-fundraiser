@@ -12,6 +12,11 @@ export interface Campaign {
   hasDocument: boolean;
   hasAIStory: boolean;
   createdAt: string;
+  icdCode?: string;
+  aiTrustScore?: number;
+  aiFraudProbability?: number;
+  aiAuditReport?: string;
+  lastAuditedAt?: string;
 }
 
 export interface Donor {
@@ -71,7 +76,7 @@ export interface TriageAssessment {
 export function calculateTriageMetrics(
   disease: string,
   severity: number,
-  hospitalName: string
+  _hospitalName: string
 ): {
   icdCode: string;
   estimatedCostRange: string;
@@ -129,7 +134,7 @@ export function calculateTriageMetrics(
   }
 
   const csrFunds = [
-    "Tata Trusts Emergency Healthcare Fund",
+    `Tata Trusts Emergency Healthcare Fund (${_hospitalName || "Partner Hospital"})`,
     "Reliance Foundation Medical Relief Pool",
     "Apollo Care Philanthropic Escrow",
     "PM National Relief Healthcare Reserve"

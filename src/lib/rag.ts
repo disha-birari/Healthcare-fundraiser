@@ -215,8 +215,9 @@ export async function queryOllamaLocal(
       mismatchFound: Boolean(parsed.mismatchFound),
       auditDetails: `[Ollama Local Engine (${model})] ${parsed.auditDetails || 'Scanned on-premise without external cloud API transmission.'}`
     };
-  } catch (error: any) {
-    console.warn("Ollama local connection failed or daemon offline, falling back:", error.message);
+  } catch (error: unknown) {
+    const errMessage = error instanceof Error ? error.message : String(error);
+    console.warn("Ollama local connection failed or daemon offline, falling back:", errMessage);
     return {
       fraudProbability: 15,
       mismatchFound: false,

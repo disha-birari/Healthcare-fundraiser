@@ -18,12 +18,16 @@ export const db = getFirestore(app);
 
 // Enable offline local caching for low-connectivity emergency wards
 if (typeof window !== 'undefined') {
-  enableIndexedDbPersistence(db).catch((err) => {
-    if (err.code === 'failed-precondition') {
-      console.warn('Multiple tabs open, offline persistence enabled in first tab only.');
-    } else if (err.code === 'unimplemented') {
-      console.warn('Browser does not support offline IndexedDB persistence.');
-    }
-  });
+  try {
+    enableIndexedDbPersistence(db).catch((err) => {
+      if (err.code === 'failed-precondition') {
+        // Multiple tabs open, persistence can only be enabled in one tab at a time.
+      } else if (err.code === 'unimplemented') {
+        // The current browser does not support all of the features required to enable persistence
+      }
+    });
+  } catch {
+    // Ignore duplicate initialization errors
+  }
 }
 

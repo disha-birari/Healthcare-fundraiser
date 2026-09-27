@@ -155,10 +155,11 @@ export async function POST(request: Request) {
       trustScore: calculatedTrust
     });
 
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Critical error in /api/audit API route:", error);
+    const message = error instanceof Error ? error.message : "An unexpected error occurred during medical auditing.";
     return NextResponse.json(
-      { error: error.message || "An unexpected error occurred during medical auditing." },
+      { error: message },
       { status: 500 }
     );
   }

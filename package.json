@@ -3,10 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev -H 0.0.0.0",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "chain:node": "cd blockchain && npx hardhat node",
+    "chain:compile": "cd blockchain && npx hardhat compile",
+    "chain:deploy": "cd blockchain && npx hardhat run scripts/deploy.js --network localhost",
+    "chain:test": "cd blockchain && npx hardhat test"
   },
   "dependencies": {
     "@base-ui/react": "^1.5.0",

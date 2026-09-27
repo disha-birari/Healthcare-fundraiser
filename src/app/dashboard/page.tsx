@@ -1,17 +1,19 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { collection, doc, addDoc, updateDoc, onSnapshot, query, orderBy, setDoc } from 'firebase/firestore';
+import { collection, doc, addDoc, updateDoc, onSnapshot, query, orderBy } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import dynamic from 'next/dynamic';
+import Image from 'next/image';
 import DonateOnChain from "@/components/DonateOnChain";
+import MilestoneReleaseOnChain from "@/components/MilestoneReleaseOnChain";
+import { getEtherscanTxUrl } from "@/lib/web3Config";
 import { ConnectButton } from '@rainbow-me/rainbowkit';
 import { 
   Campaign, 
   Donor, 
   ActivityLog, 
   MedicalReceipt,
-  TriageAssessment,
   calculateUrgencyScore, 
   getUrgencyCategory, 
   calculateTrustScore, 
@@ -22,6 +24,27 @@ import {
   defaultLogs,
   defaultReceipts
 } from "@/lib/db";
+
+export interface Ambulance {
+  id?: string;
+  vehicleNumber: string;
+  driverName: string;
+  driverPhone: string;
+  lat: number;
+  lng: number;
+  status: string;
+  step?: number;
+}
+
+export type AuditedCampaign = Campaign & {
+  aiTrustScore?: number;
+  aiAuditReport?: string;
+  aiFraudProbability?: number;
+  icdCode?: string;
+  lastAuditedAt?: string;
+  ipfsUrl?: string;
+  ipfsCid?: string;
+};
 
 // Dynamic import of Leaflet map component to prevent Next.js SSR build errors
 const LiveMap = dynamic(() => import("@/components/LiveMap"), { ssr: false });
@@ -83,14 +106,6 @@ function ShieldCheckIcon({ className = "w-5 h-5" }) {
   );
 }
 
-function LightningIcon({ className = "w-5 h-5" }) {
-  return (
-    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className={className}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="m3.75 13.5 10.5-11.25L12 10.5h8.25L9.75 21.75 12 13.5H3.75Z" />
-    </svg>
-  );
-}
-
 function TrophyIcon({ className = "w-5 h-5" }) {
   return (
     <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className={className}>
@@ -136,10 +151,10 @@ export default function Home() {
   const [activeTab, setActiveTab] = useState<"donor" | "patient" | "admin" | "leaderboard" | "ambulance" | "receipts" | "triage">("donor");
 
   // Ambulance States
-  const [ambulances, setAmbulances] = useState<any[]>([]);
+  const [ambulances, setAmbulances] = useState<Ambulance[]>([]);
   const [selectedAmbulanceId, setSelectedAmbulanceId] = useState<string>("amb_01");
   const [isSimulating, setIsSimulating] = useState(false);
-  const [simIntervalId, setSimIntervalId] = useState<NodeJS.Timeout | null | any>(null);
+  const [simIntervalId, setSimIntervalId] = useState<NodeJS.Timeout | null>(null);
 
   // User & Nearest Hospital GPS states
   const [userLat, setUserLat] = useState<number | null>(null);
@@ -160,7 +175,7 @@ export default function Home() {
   const [triageDisease, setTriageDisease] = useState("Acute Lymphoblastic Leukemia");
   const [triageSeverity, setTriageSeverity] = useState<number>(7);
   const [triageHospital, setTriageHospital] = useState("Apollo Health City, Hyderabad");
-  const [triageResult, setTriageResult] = useState<any | null>(null);
+  const [triageResult, setTriageResult] = useState<(ReturnType<typeof calculateTriageMetrics> & { patientName: string; disease: string; hospitalName: string; severity?: number; symptomSeverity?: number; timestamp?: string }) | null>(null);
   const [isZkAnonymous, setIsZkAnonymous] = useState(false);
 
   // Search and Filter States
@@ -221,14 +236,11 @@ export default function Home() {
       query(collection(db, "campaigns"), orderBy("createdAt", "desc")), 
       (snapshot) => {
         const campaignList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Campaign));
-        if (campaignList.length === 0) {
-          // Seed cloud database if empty
-          defaultCampaigns.forEach(async (c) => {
-            await addDoc(collection(db, "campaigns"), c);
-          });
-        } else {
-          setCampaigns(campaignList);
-        }
+        setCampaigns(campaignList.length > 0 ? campaignList : defaultCampaigns);
+      },
+      (error) => {
+        console.warn("Firestore campaigns error:", error);
+        setCampaigns(defaultCampaigns);
       }
     );
 
@@ -237,14 +249,11 @@ export default function Home() {
       query(collection(db, "donors"), orderBy("timestamp", "desc")), 
       (snapshot) => {
         const donorList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Donor));
-        if (donorList.length === 0) {
-          // Seed cloud database if empty
-          defaultDonors.forEach(async (d) => {
-            await addDoc(collection(db, "donors"), d);
-          });
-        } else {
-          setDonors(donorList);
-        }
+        setDonors(donorList.length > 0 ? donorList : defaultDonors);
+      },
+      (error) => {
+        console.warn("Firestore donors error:", error);
+        setDonors(defaultDonors);
       }
     );
 
@@ -253,65 +262,60 @@ export default function Home() {
       query(collection(db, "logs"), orderBy("timestamp", "desc")), 
       (snapshot) => {
         const logList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as ActivityLog));
-        if (logList.length === 0) {
-          // Seed cloud database if empty
-          defaultLogs.forEach(async (l) => {
-            await addDoc(collection(db, "logs"), l);
-          });
-        } else {
-          setLogs(logList.slice(0, 50));
-        }
+        setLogs(logList.length > 0 ? logList.slice(0, 50) : defaultLogs);
+      },
+      (error) => {
+        console.warn("Firestore logs error:", error);
+        setLogs(defaultLogs);
       }
     );
 
-    // 4. Subscribe to ambulances and auto-seed if empty
+    // 4. Subscribe to ambulances
+    const defaultAmbs: Ambulance[] = [
+      {
+        id: "amb_01",
+        vehicleNumber: "MH-01-AX-1234",
+        driverName: "Ramesh Kumar",
+        driverPhone: "+91 98765 43210",
+        lat: 19.0760,
+        lng: 72.8777,
+        status: "Standby",
+        step: 0
+      },
+      {
+        id: "amb_02",
+        vehicleNumber: "MH-02-BY-5678",
+        driverName: "Sanjay Patil",
+        driverPhone: "+91 98765 01234",
+        lat: 19.1025,
+        lng: 72.8850,
+        status: "Standby",
+        step: 0
+      }
+    ];
+
     const unsubscribeAmbulances = onSnapshot(
       collection(db, "ambulances"),
       (snapshot) => {
-        const ambulanceList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-        if (ambulanceList.length === 0) {
-          const defaultAmbulances = [
-            {
-              vehicleNumber: "MH-01-AX-1234",
-              driverName: "Ramesh Kumar",
-              driverPhone: "+91 98765 43210",
-              lat: 19.0760,
-              lng: 72.8777,
-              status: "Standby",
-              step: 0
-            },
-            {
-              vehicleNumber: "MH-02-BY-5678",
-              driverName: "Sanjay Patil",
-              driverPhone: "+91 98765 01234",
-              lat: 19.1025,
-              lng: 72.8850,
-              status: "Standby",
-              step: 0
-            }
-          ];
-          defaultAmbulances.forEach(async (amb, idx) => {
-            const docId = `amb_0${idx + 1}`;
-            await setDoc(doc(db, "ambulances", docId), amb);
-          });
-        } else {
-          setAmbulances(ambulanceList);
-        }
+        const ambulanceList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Ambulance));
+        setAmbulances(ambulanceList.length > 0 ? ambulanceList : defaultAmbs);
+      },
+      (error) => {
+        console.warn("Firestore ambulances error:", error);
+        setAmbulances(defaultAmbs);
       }
     );
 
-    // 5. Subscribe to receipts and auto-seed if empty
+    // 5. Subscribe to receipts
     const unsubscribeReceipts = onSnapshot(
       query(collection(db, "receipts"), orderBy("timestamp", "desc")),
       (snapshot) => {
         const receiptList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as MedicalReceipt));
-        if (receiptList.length === 0) {
-          defaultReceipts.forEach(async (r) => {
-            await addDoc(collection(db, "receipts"), r);
-          });
-        } else {
-          setReceipts(receiptList);
-        }
+        setReceipts(receiptList.length > 0 ? receiptList : defaultReceipts);
+      },
+      (error) => {
+        console.warn("Firestore receipts error:", error);
+        setReceipts(defaultReceipts);
       }
     );
 
@@ -432,9 +436,10 @@ export default function Home() {
         console.error("Pinata node returned error:", errorText);
         alert("IPFS gateway rejected upload. Reverting to sandbox simulator.");
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error("IPFS network fail:", err);
-      alert(`IPFS gateway connection failed: ${err.message}`);
+      const msg = err instanceof Error ? err.message : String(err);
+      alert(`IPFS gateway connection failed: ${msg}`);
     } finally {
       setIsIpfsUploading(false);
     }
@@ -551,7 +556,7 @@ export default function Home() {
         hospitalName: selectedCampaign!.hospitalName,
         hospitalBillingId: `HOSP-${selectedCampaign!.hospitalName.slice(0, 4).toUpperCase()}-NODE`,
         disease: selectedCampaign!.disease,
-        icdCode: (selectedCampaign as any).icdCode || "ICD-10 General",
+        icdCode: selectedCampaign!.icdCode || "ICD-10 General",
         amountInr: donationAmount,
         amountEth: `${(donationAmount / 300000).toFixed(4)} ETH`,
         paymentMethod: "blockchain",
@@ -650,7 +655,7 @@ export default function Home() {
         hospitalName: selectedCampaign.hospitalName,
         hospitalBillingId: `HOSP-${selectedCampaign.hospitalName.slice(0, 4).toUpperCase()}-NODE`,
         disease: selectedCampaign.disease,
-        icdCode: (selectedCampaign as any).icdCode || "ICD-10 General",
+        icdCode: selectedCampaign.icdCode || "ICD-10 General",
         amountInr: donationAmount,
         amountEth: `${(donationAmount / 300000).toFixed(4)} ETH`,
         paymentMethod,
@@ -759,9 +764,10 @@ export default function Home() {
       } else {
         alert(`AI Claims Auditing channel error: ${data.error || "Unknown verification issue"}`);
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error("Audit API route failed:", err);
-      alert(`API gateway error: ${err.message || "Failed to contact RAG engine route."}`);
+      const msg = err instanceof Error ? err.message : "Failed to contact RAG engine route.";
+      alert(`API gateway error: ${msg}`);
     } finally {
       setIsAuditing(false);
       setAuditText("");
@@ -1605,7 +1611,7 @@ export default function Home() {
                       };
                       return (
                         <p className="text-xs text-[#a0a0a0] leading-relaxed bg-[#2d2d2d]/60 border border-[#3a3a3a] p-3 rounded-xl italic">
-                          "{getPredictiveIndicator(mockCampaign)}"
+                          &quot;{getPredictiveIndicator(mockCampaign)}&quot;
                         </p>
                       );
                     })()}
@@ -1753,7 +1759,7 @@ export default function Home() {
                       {["Scheduled", "In Progress", "Completed"].map(status => (
                         <button
                           key={status}
-                          onClick={() => setSurgeryStatus(status as any)}
+                          onClick={() => setSurgeryStatus(status as "Scheduled" | "In Progress" | "Completed")}
                           className={`py-1.5 rounded text-[10px] font-bold transition-all border ${
                             surgeryStatus === status
                               ? "bg-[#6b5b95] border-[#6b5b95] text-white"
@@ -1784,8 +1790,9 @@ export default function Home() {
               </div>
 
               <div className="space-y-2 text-[11px] max-h-60 overflow-y-auto">
-                {logs.map((log, index) => {
-                  const simulatedHash = "0x" + Math.floor(Math.random() * 10000000).toString(16).padEnd(8, "f") + "..." + Math.floor(Math.random() * 1000).toString(16);
+                {logs.map((log) => {
+                  const seed = ((log.id || log.timestamp || "hash").split("").reduce((acc, c) => acc + c.charCodeAt(0), 0) * 1234567) % 268435456;
+                  const simulatedHash = "0x" + seed.toString(16).padStart(8, "f") + "..." + (seed % 4096).toString(16);
                   return (
                     <div key={log.id} className="flex flex-col md:flex-row md:justify-between border-b border-[#3a3a3a]/50 py-1.5 hover:bg-[#3a3a3a] transition-colors">
                       <div className="flex items-start space-x-2">
@@ -1946,7 +1953,7 @@ export default function Home() {
                       return (
                         <button
                           key={amb.id}
-                          onClick={() => setSelectedAmbulanceId(amb.id)}
+                          onClick={() => amb.id && setSelectedAmbulanceId(amb.id)}
                           className={`w-full text-left p-4 rounded-xl border transition-all duration-200 flex flex-col space-y-2.5 ${
                             isSelected 
                               ? "bg-[#2d2d2d] text-white border-[#1a1a1a] shadow-lg" 
@@ -1994,7 +2001,7 @@ export default function Home() {
                   <div className="bg-white p-5 rounded-2xl border border-[#e8e0dd] shadow-sm space-y-4">
                     <div>
                       <h3 className="text-xs font-bold text-[#1a1a1a] uppercase tracking-wide">Emergency Routing Simulator</h3>
-                      <p className="text-[10px] text-[#7a7a7a] mt-0.5">Route Ramesh Kumar's emergency vehicle from Santacruz to your selected destination hospital.</p>
+                      <p className="text-[10px] text-[#7a7a7a] mt-0.5">Route Ramesh Kumar&apos;s emergency vehicle from Santacruz to your selected destination hospital.</p>
                     </div>
 
                     {/* Progress Bar showing current transit steps */}
@@ -2252,7 +2259,8 @@ export default function Home() {
 
                   <div className="space-y-1.5 text-[10px] max-h-40 overflow-y-auto">
                     {logs.filter(l => l.type === "transit" || l.type === "creation").slice(0, 15).map((log) => {
-                      const simulatedHash = "0x" + Math.floor(Math.random() * 10000000).toString(16).padEnd(8, "f");
+                      const seed = ((log.id || log.timestamp || "transit").split("").reduce((acc, c) => acc + c.charCodeAt(0), 0) * 7654321) % 268435456;
+                      const simulatedHash = "0x" + seed.toString(16).padStart(8, "f");
                       return (
                         <div key={log.id} className="flex justify-between border-b border-[#3a3a3a]/40 py-1 hover:bg-[#3a3a3a] transition-colors">
                           <div className="flex items-start space-x-2">
@@ -2266,7 +2274,7 @@ export default function Home() {
                       );
                     })}
                     {logs.filter(l => l.type === "transit").length === 0 && (
-                      <div className="text-[#7a7a7a] text-center py-4 italic">No telemetry transits recorded in the public ledger block yet. Click 'Simulate Transit' to dispatch emergency vehicles.</div>
+                      <div className="text-[#7a7a7a] text-center py-4 italic">No telemetry transits recorded in the public ledger block yet. Click &apos;Simulate Transit&apos; to dispatch emergency vehicles.</div>
                     )}
                   </div>
                 </div>
@@ -2487,7 +2495,7 @@ export default function Home() {
                           {triageResult.icdCode}
                         </span>
                         <h3 className="text-lg font-extrabold text-[#1a1a1a] mt-1">
-                          {isZkAnonymous ? `🔒 ZK-Verified Anonymous Patient (#${Math.floor(1000 + Math.random() * 9000)})` : triageResult.patientName}
+                          {isZkAnonymous ? `🔒 ZK-Verified Anonymous Patient (#${((triageResult.patientName || "Anon").split("").reduce((acc: number, c: string) => acc + c.charCodeAt(0), 0) * 19) % 9000 + 1000})` : triageResult.patientName}
                         </h3>
                         <p className="text-xs text-[#7a7a7a]">{triageResult.disease} • {triageResult.hospitalName}</p>
                       </div>
@@ -2598,7 +2606,7 @@ export default function Home() {
             <div className="space-y-2">
               <span className="text-xs font-bold text-[#1a1a1a] block">Campaign Appeal & Story</span>
               <p className="text-xs text-[#7a7a7a] leading-relaxed bg-[#fdf8f5] p-4 rounded-2xl border border-[#e8e0dd] font-serif">
-                "{selectedCampaign.story}"
+                &quot;{selectedCampaign.story}&quot;
               </p>
             </div>
 
@@ -2654,31 +2662,31 @@ export default function Home() {
                 <span className="text-[9px] text-[#6b5b95] uppercase font-extrabold tracking-widest bg-[#1a0f2a] px-2 py-0.5 rounded border border-[#4a3a70]/60">Node V3.0</span>
               </div>
 
-              {(selectedCampaign as any).aiTrustScore ? (
+              {selectedCampaign?.aiTrustScore ? (
                 // Audited State View
                 <div className="space-y-3.5">
                   <div className="grid grid-cols-2 gap-3.5">
                     <div className="bg-[#1a1a1a]/70 border border-[#3a3a3a]/60 p-3 rounded-xl text-center">
                       <span className="text-[8px] text-[#7a7a7a] block uppercase font-bold tracking-wider">AI Trust Index</span>
-                      <span className="text-xl font-black text-[#87c7a1] font-mono block mt-1">{(selectedCampaign as any).aiTrustScore}%</span>
+                      <span className="text-xl font-black text-[#87c7a1] font-mono block mt-1">{selectedCampaign.aiTrustScore}%</span>
                       <span className="text-[8px] text-[#87c7a1] uppercase font-black tracking-widest mt-1 block">Verified Safe</span>
                     </div>
                     <div className="bg-[#1a1a1a]/70 border border-[#3a3a3a]/60 p-3 rounded-xl text-center">
                       <span className="text-[8px] text-[#7a7a7a] block uppercase font-bold tracking-wider">Fraud Risk Rate</span>
                       <span className={`text-xl font-black font-mono block mt-1 ${
-                        (selectedCampaign as any).aiFraudProbability && (selectedCampaign as any).aiFraudProbability > 30 ? "text-rose-400" : "text-[#6b5b95]"
-                      }`}>{((selectedCampaign as any).aiFraudProbability) || 0}%</span>
+                        selectedCampaign.aiFraudProbability && selectedCampaign.aiFraudProbability > 30 ? "text-rose-400" : "text-[#6b5b95]"
+                      }`}>{selectedCampaign.aiFraudProbability || 0}%</span>
                       <span className={`text-[8px] uppercase font-black tracking-widest mt-1 block ${
-                        (selectedCampaign as any).aiFraudProbability && (selectedCampaign as any).aiFraudProbability > 30 ? "text-rose-600 animate-pulse" : "text-[#6b5b95]"
-                      }`}>{((selectedCampaign as any).aiFraudProbability) && (selectedCampaign as any).aiFraudProbability > 30 ? "Elevated Risk" : "Minimal Risk"}</span>
+                        selectedCampaign.aiFraudProbability && selectedCampaign.aiFraudProbability > 30 ? "text-rose-600 animate-pulse" : "text-[#6b5b95]"
+                      }`}>{selectedCampaign.aiFraudProbability && selectedCampaign.aiFraudProbability > 30 ? "Elevated Risk" : "Minimal Risk"}</span>
                     </div>
                   </div>
 
                   <div className="bg-[#1a1a1a] p-4 rounded-xl border border-[#2a2a2a] text-[10px] leading-relaxed space-y-1.5">
                     <div className="text-[#6b5b95] font-bold border-b border-[#1a1a1a] pb-1 mb-1">🛡️ Clinical Alignment Audit Report:</div>
-                    <p className="text-[#a0a0a0] italic">"{(selectedCampaign as any).aiAuditReport || 'Approved by AI auditor without clinical anomalies.'}"</p>
+                    <p className="text-[#a0a0a0] italic">&quot;{selectedCampaign.aiAuditReport || 'Approved by AI auditor without clinical anomalies.'}&quot;</p>
                     <div className="text-[8px] text-[#7a7a7a] font-mono text-right pt-1 mt-1 border-t border-[#1a1a1a]">
-                      Audited at: {new Date((selectedCampaign as any).lastAuditedAt || Date.now()).toLocaleString()}
+                      Audited at: {selectedCampaign.lastAuditedAt ? new Date(selectedCampaign.lastAuditedAt).toLocaleString() : 'Recently'}
                     </div>
                   </div>
 
@@ -2730,6 +2738,34 @@ export default function Home() {
                 </div>
               )}
             </div>
+
+            {/* On-Chain Milestone Escrow Release Management */}
+            <MilestoneReleaseOnChain
+              campaignId={campaigns.findIndex(c => c.id === selectedCampaign.id) + 1}
+              patientName={selectedCampaign.patientName}
+              isHospitalVerified={selectedCampaign.isHospitalVerified}
+              onVerifiedOnChain={async (txHash) => {
+                if (selectedCampaign.id) {
+                  const campaignRef = doc(db, "campaigns", selectedCampaign.id);
+                  await updateDoc(campaignRef, { isHospitalVerified: true });
+                  setSelectedCampaign({ ...selectedCampaign, isHospitalVerified: true });
+                  await addDoc(collection(db, "logs"), {
+                    type: "verification",
+                    message: `ON-CHAIN HOSPITAL VERIFICATION: Hospital authority verified ${selectedCampaign.patientName}'s campaign on-chain. Tx: ${txHash.slice(0, 10)}...`,
+                    timestamp: new Date().toISOString()
+                  });
+                  alert("✔ Hospital Verified On-Chain! Milestone tranches unlocked.");
+                }
+              }}
+              onTrancheReleased={async (step, txHash) => {
+                await addDoc(collection(db, "logs"), {
+                  type: "milestone",
+                  message: `ON-CHAIN MILESTONE RELEASE: Milestone tranche ${step + 1} released on smart contract for ${selectedCampaign.patientName}. Tx: ${txHash.slice(0, 10)}...`,
+                  timestamp: new Date().toISOString()
+                });
+                alert(`💸 Milestone Tranche ${step + 1} Released On-Chain!\nTx Hash: ${txHash}`);
+              }}
+            />
 
             {/* Confirm buttons */}
             <div className="flex items-center space-x-2 pt-2">
@@ -2862,9 +2898,17 @@ export default function Home() {
 
                   {/* Transaction Metadata Table */}
                   <div className="space-y-3.5 text-xs">
-                    <div className="flex justify-between border-b border-[#e8e0dd] pb-1.5">
+                    <div className="flex justify-between border-b border-[#e8e0dd] pb-1.5 items-center">
                       <span className="text-[#7a7a7a] font-semibold">Transaction ID / Hash:</span>
-                      <span className="font-mono font-bold text-[10px] text-[#1a1a1a]">{latestTxHash}</span>
+                      <a
+                        href={getEtherscanTxUrl(latestTxHash)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-mono font-bold text-[10px] text-[#6b5b95] hover:underline flex items-center space-x-1"
+                      >
+                        <span>{latestTxHash.slice(0, 18)}...</span>
+                        <span>↗</span>
+                      </a>
                     </div>
 
                     <div className="flex justify-between border-b border-[#e8e0dd] pb-1.5">
@@ -3037,7 +3081,7 @@ export default function Home() {
                 {/* Payment Fields according to Selected Tab */}
                 {paymentMethod === "blockchain" ? (
                   <DonateOnChain
-                    campaignId={campaigns.findIndex(c => c.id === selectedCampaign.id) + 1}
+                    campaignId={Math.max(1, (campaigns.findIndex(c => selectedCampaign && (c.id === selectedCampaign.id || c.title === selectedCampaign.title)) + 1))}
                     onSuccess={handleOnChainSuccess}
                     donationAmountInInr={donationAmount}
                   />
@@ -3053,7 +3097,7 @@ export default function Home() {
                         const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent(upiLink)}&color=0d9488`;
                         return (
                           <div className="w-16 h-16 bg-white border border-[#e8e0dd] rounded-xl p-1 shrink-0 flex items-center justify-center shadow-sm relative group overflow-hidden">
-                            <img src={qrCodeUrl} alt="UPI QR Code" className="w-full h-full object-contain rounded" />
+                            <Image src={qrCodeUrl} alt="UPI QR Code" width={64} height={64} unoptimized className="w-full h-full object-contain rounded" />
                             <div className="absolute inset-0 bg-[#f5f0f8]0/10 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
                               <span className="text-[7px] font-black bg-[#6b5b95] text-white px-1 py-0.5 rounded leading-none">SCANNABLE</span>
                             </div>

@@ -5,27 +5,33 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { motion } from 'framer-motion';
 
-export default function MediTrustLanding() {
-  const [activeTab, setActiveTab] = useState<'home' | 'campaigns' | 'tech' | 'trust' | 'about' | 'blog'>('home');
-
-  // Custom SVGs for Trust Badges
-  const VerifiedDocIcon = () => (
+// Custom SVGs for Trust Badges
+function VerifiedDocIcon() {
+  return (
     <svg className="w-8 h-8 text-[#6b5b95]" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24">
       <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9z" />
     </svg>
   );
+}
 
-  const AuditFinIcon = () => (
+function AuditFinIcon() {
+  return (
     <svg className="w-8 h-8 text-[#6b5b95]" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24">
       <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0 002.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 00-1.123-.08m-5.801 0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75 2.25 2.25 0 00-.1-.664m-5.8 0A2.251 2.251 0 0113.5 2.25H15c1.03 0 1.9.693 2.166 1.638m-7.377 12.408a2.25 2.25 0 11-4.5 0 2.25 2.25 0 014.5 0zM12 18.75a2.25 2.25 0 11-4.5 0 2.25 2.25 0 014.5 0z" />
     </svg>
   );
+}
 
-  const ShieldIcon = () => (
+function ShieldIcon() {
+  return (
     <svg className="w-8 h-8 text-[#6b5b95]" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24">
       <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285z" />
     </svg>
   );
+}
+
+export default function MediTrustLanding() {
+  const [activeTab, setActiveTab] = useState<'home' | 'campaigns' | 'tech' | 'trust' | 'about' | 'blog'>('home');
 
   // Framer Motion staggered grid parents and spring animation definitions
   const containerVariants = {
@@ -105,15 +111,16 @@ export default function MediTrustLanding() {
           
           <nav className="flex space-x-1.5 p-1 bg-[#f4f0ed]/80 rounded-full border border-[#e8e0dd] shadow-inner">
             {([
-              { id: 'home', label: 'Home' },
-              { id: 'campaigns', label: 'Campaigns' },
-              { id: 'tech', label: 'Technology' },
-              { id: 'trust', label: 'Trust' },
-              { id: 'about', label: 'About' },
-              { id: 'blog', label: 'Blog' }
+              { id: 'home', label: 'Home', href: '/' },
+              { id: 'campaigns', label: 'Campaigns', href: '/dashboard' },
+              { id: 'tech', label: 'Technology', href: '/dashboard' },
+              { id: 'trust', label: 'Trust', href: '/dashboard' },
+              { id: 'about', label: 'About', href: '/' },
+              { id: 'blog', label: 'Blog', href: '/' }
             ] as const).map((tab) => (
-              <button
+              <Link
                 key={tab.id}
+                href={tab.href}
                 onClick={() => setActiveTab(tab.id)}
                 className={`py-2 px-4.5 rounded-full text-xs font-bold transition-all duration-300 cursor-pointer ${
                   activeTab === tab.id
@@ -122,13 +129,13 @@ export default function MediTrustLanding() {
                 }`}
               >
                 {tab.label}
-              </button>
+              </Link>
             ))}
           </nav>
  
           <motion.div whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.98 }}>
             <Link 
-              href="/login" 
+              href="/dashboard" 
               className="px-6 py-3 rounded-full bg-[#6b5b95] hover:bg-[#5a4a80] text-white text-xs font-black tracking-wider uppercase transition-all shadow-lg shadow-[#6b5b95]/20 active:shadow-[#6b5b95]/10 cursor-pointer block"
             >
               Access Platform
@@ -169,7 +176,7 @@ export default function MediTrustLanding() {
               whileTap={{ scale: 0.98 }}
             >
               <Link 
-                href="/login" 
+                href="/dashboard" 
                 className="px-8 py-4.5 rounded-full bg-[#6b5b95] hover:bg-[#5a4a80] text-white font-black text-sm tracking-wider uppercase shadow-xl shadow-[#6b5b95]/25 active:scale-[0.99] transition-all cursor-pointer inline-block"
               >
                 Explore Campaigns
