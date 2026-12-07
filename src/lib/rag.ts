@@ -98,6 +98,42 @@ export function cosineSimilarity(a: number[], b: number[]): number {
   return dotProduct(a, b) / (magA * magB);
 }
 
+function retrieveGuidelinesByKeyword(
+  disease: string,
+  ocrText: string
+): { guideline: MedicalGuideline; score: number }[] {
+  const targetText = `${disease} ${ocrText}`.toLowerCase();
+  const results = medicalGuidelines.map((guide) => {
+    let score = 0;
+    // Weight 1: Exact disease match or partial string matching
+    if (guide.disease.toLowerCase().includes(disease.toLowerCase()) || disease.toLowerCase().includes(guide.disease.toLowerCase())) {
+      score += 0.5;
+    }
+
+    // Weight 2: Count keyword overlaps in scanned OCR text
+    let overlaps = 0;
+    guide.verifiableCriteria.forEach((keyword) => {
+      if (targetText.includes(keyword)) {
+        overlaps++;
+      }
+    });
+
+    const overlapScore = guide.verifiableCriteria.length > 0
+      ? (overlaps / guide.verifiableCriteria.length) * 0.5
+      : 0;
+
+    return {
+      guideline: guide,
+      score: score + overlapScore
+    };
+  });
+
+  // Sort descending by calculated score and return top 2
+  return results
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 2);
+}
+
 // -------------------------------------------------------------
 // RAG Retrieval Engine (Google Gemini Version)
 // -------------------------------------------------------------
@@ -111,36 +147,7 @@ export async function retrieveGuidelines(
   // --- FALLBACK MODE: Pure TF-IDF/Keyword Matching if Gemini API Key is not set ---
   if (!apiKey || apiKey === "mock-key" || apiKey.trim() === "") {
     console.log("Gemini RAG Engine operating in offline Keyword Similarity Fallback mode.");
-    
-    const results = medicalGuidelines.map((guide) => {
-      let score = 0;
-      // Weight 1: Exact disease match or partial string matching
-      if (guide.disease.toLowerCase().includes(disease.toLowerCase()) || disease.toLowerCase().includes(guide.disease.toLowerCase())) {
-        score += 0.5;
-      }
-      
-      // Weight 2: Count keyword overlaps in scanned OCR text
-      let overlaps = 0;
-      guide.verifiableCriteria.forEach((keyword) => {
-        if (targetText.includes(keyword)) {
-          overlaps++;
-        }
-      });
-      
-      const overlapScore = guide.verifiableCriteria.length > 0 
-        ? (overlaps / guide.verifiableCriteria.length) * 0.5 
-        : 0;
-      
-      return {
-        guideline: guide,
-        score: score + overlapScore
-      };
-    });
-
-    // Sort descending by calculated score and return top 2
-    return results
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 2);
+    return retrieveGuidelinesByKeyword(disease, ocrText);
   }
 
   // --- VECTOR MODE: Google Gemini 768-dimensional Embeddings & Cosine Similarity ---
@@ -178,8 +185,8 @@ export async function retrieveGuidelines(
       .slice(0, 2);
   } catch (error) {
     console.error("Gemini RAG embedding generation failed, falling back to keywords:", error);
-    // Graceful secondary fallback if Google API returns limits, timeouts, etc.
-    return retrieveGuidelines(disease, "");
+    // Graceful secondary fallback directly to keyword matching (avoids recursive Gemini retry)
+    return retrieveGuidelinesByKeyword(disease, ocrText);
   }
 }
 

@@ -3,7 +3,7 @@ import { metaMaskWallet, injectedWallet, rainbowWallet, walletConnectWallet } fr
 import { sepolia, hardhat } from 'wagmi/chains';
 import { createConfig, http } from 'wagmi';
 
-export const MEDITRUST_CONTRACT_ADDRESS = "0xCf7Ed3AccA5a467e9e704C703E8D87F634fB0Fc9";
+export const MEDITRUST_CONTRACT_ADDRESS = process.env.NEXT_PUBLIC_CONTRACT_ADDRESS || "0x8464135c8F25Da09e49BC8782676a84730C318bC";
 
 export const getEtherscanTxUrl = (txHash: string) => {
   return `https://sepolia.etherscan.io/tx/${txHash}`;

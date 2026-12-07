@@ -28,6 +28,7 @@ contract MediTrustCrowdfunding {
     mapping(uint256 => Campaign) public campaigns;
     mapping(uint256 => mapping(address => uint256)) public donations; // campaignId => donorAddress => amount
     mapping(uint256 => Milestone[3]) public campaignMilestones;
+    mapping(uint256 => uint256) public releasedAmounts; // campaignId => total Wei already released
 
     event CampaignCreated(
         uint256 indexed campaignId, 
@@ -59,7 +60,9 @@ contract MediTrustCrowdfunding {
         uint256 _durationInDays,
         string memory _ipfsHash
     ) external returns (uint256) {
+        require(_recipient != address(0), "Recipient address cannot be zero");
         require(_targetAmount > 0, "Target amount must be greater than zero");
+        require(_durationInDays > 0, "Duration must be greater than zero");
 
         campaignCount++;
         uint256 campaignId = campaignCount;
@@ -88,6 +91,7 @@ contract MediTrustCrowdfunding {
      * @notice Donate Native gas token (ETH) to a campaign
      */
     function donateToCampaign(uint256 _campaignId) external payable {
+        require(_campaignId > 0 && _campaignId <= campaignCount, "Invalid campaign ID");
         Campaign storage campaign = campaigns[_campaignId];
         require(block.timestamp < campaign.deadline, "Campaign has expired");
         require(msg.value > 0, "Donation must be greater than zero");
@@ -103,6 +107,7 @@ contract MediTrustCrowdfunding {
      * @notice Verify a medical campaign (triggered by trusted hospital entity or contract owner)
      */
     function verifyCampaign(uint256 _campaignId) external onlyOwner {
+        require(_campaignId > 0 && _campaignId <= campaignCount, "Invalid campaign ID");
         Campaign storage campaign = campaigns[_campaignId];
         campaign.isHospitalVerified = true;
         emit CampaignVerified(_campaignId);
@@ -112,22 +117,42 @@ contract MediTrustCrowdfunding {
      * @notice Release funds by milestone tranche directly to hospital recipient
      */
     function releaseMilestoneTranche(uint256 _campaignId, uint8 _step) external onlyOwner {
+        require(_campaignId > 0 && _campaignId <= campaignCount, "Invalid campaign ID");
         require(_step < 3, "Invalid milestone step");
         Campaign storage campaign = campaigns[_campaignId];
         Milestone storage milestone = campaignMilestones[_campaignId][_step];
 
         require(campaign.isHospitalVerified, "Campaign must be hospital-verified before milestone release");
+        require(!campaign.isClaimed, "Campaign funds have already been fully claimed");
         require(!milestone.isReleased, "Milestone tranche already released");
 
-        uint256 payoutAmount = (campaign.raisedAmount * milestone.payoutPercent) / 100;
-        milestone.isReleased = true;
-        campaign.currentMilestoneStep = _step + 1;
+        uint256 remaining = campaign.raisedAmount - releasedAmounts[_campaignId];
+        require(remaining > 0, "No remaining funds to release");
 
-        if (campaign.currentMilestoneStep >= 3) {
+        milestone.isReleased = true;
+        if (_step + 1 > campaign.currentMilestoneStep) {
+            campaign.currentMilestoneStep = _step + 1;
+        }
+
+        bool allReleased = campaignMilestones[_campaignId][0].isReleased
+            && campaignMilestones[_campaignId][1].isReleased
+            && campaignMilestones[_campaignId][2].isReleased;
+
+        uint256 payoutAmount = allReleased
+            ? remaining
+            : (campaign.raisedAmount * milestone.payoutPercent) / 100;
+
+        if (payoutAmount > remaining) {
+            payoutAmount = remaining;
+        }
+
+        releasedAmounts[_campaignId] += payoutAmount;
+        if (allReleased) {
             campaign.isClaimed = true;
         }
 
-        campaign.recipient.transfer(payoutAmount);
+        (bool sent, ) = campaign.recipient.call{value: payoutAmount}("");
+        require(sent, "Transfer failed");
         emit MilestoneReleased(_campaignId, _step, payoutAmount);
     }
 
@@ -135,16 +160,21 @@ contract MediTrustCrowdfunding {
      * @notice Claim remaining funds for the designated campaign upon expiry or target completion
      */
     function claimFunds(uint256 _campaignId) external {
+        require(_campaignId > 0 && _campaignId <= campaignCount, "Invalid campaign ID");
         Campaign storage campaign = campaigns[_campaignId];
         require(msg.sender == campaign.recipient || msg.sender == owner, "Unauthorized claim caller");
         require(block.timestamp >= campaign.deadline || campaign.raisedAmount >= campaign.targetAmount, "Funding period active");
         require(!campaign.isClaimed, "Funds have already been fully claimed");
 
-        uint256 totalPayout = campaign.raisedAmount;
-        campaign.isClaimed = true;
-        campaign.recipient.transfer(totalPayout);
+        uint256 remainingPayout = campaign.raisedAmount - releasedAmounts[_campaignId];
+        require(remainingPayout > 0, "No remaining funds to claim");
 
-        emit FundsClaimed(_campaignId, campaign.recipient, totalPayout);
+        releasedAmounts[_campaignId] += remainingPayout;
+        campaign.isClaimed = true;
+        (bool sent, ) = campaign.recipient.call{value: remainingPayout}("");
+        require(sent, "Transfer failed");
+
+        emit FundsClaimed(_campaignId, campaign.recipient, remainingPayout);
     }
 }
 

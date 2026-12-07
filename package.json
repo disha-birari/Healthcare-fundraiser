@@ -10,6 +10,7 @@
     "chain:node": "cd blockchain && npx hardhat node",
     "chain:compile": "cd blockchain && npx hardhat compile",
     "chain:deploy": "cd blockchain && npx hardhat run scripts/deploy.js --network localhost",
+    "chain:deploy-sepolia": "cd blockchain && npx hardhat run scripts/deploy.js --network sepolia",
     "chain:test": "cd blockchain && npx hardhat test"
   },
   "dependencies": {

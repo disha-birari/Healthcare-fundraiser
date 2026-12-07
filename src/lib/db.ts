@@ -180,7 +180,7 @@ export function calculateUrgencyScore(campaign: Campaign): number {
   else if (campaign.daysLeft <= 30) daysUrgency = 40;
   else daysUrgency = 20;
 
-  const percentRaised = (campaign.raisedAmount / campaign.targetAmount) * 100;
+  const percentRaised = campaign.targetAmount > 0 ? (campaign.raisedAmount / campaign.targetAmount) * 100 : 0;
   const fundingUrgency = Math.max(0, 100 - percentRaised);
 
   const score = Math.round(severity * 0.5 + daysUrgency * 0.3 + fundingUrgency * 0.2);
@@ -227,7 +227,7 @@ export function calculateTrustScore(campaign: Campaign): number {
 
 export function getPredictiveIndicator(campaign: Campaign): string {
   const urgency = calculateUrgencyScore(campaign);
-  const percentRaised = (campaign.raisedAmount / campaign.targetAmount) * 100;
+  const percentRaised = campaign.targetAmount > 0 ? (campaign.raisedAmount / campaign.targetAmount) * 100 : 0;
 
   if (percentRaised >= 100) {
     return "Goal achieved successfully!";

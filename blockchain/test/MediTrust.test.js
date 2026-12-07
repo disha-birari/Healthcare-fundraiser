@@ -188,5 +188,32 @@ describe("MediTrustCrowdfunding Contract", function () {
         contract.connect(donor1).claimFunds(1)
       ).to.be.revertedWith("Unauthorized claim caller");
     });
+
+    it("Should only claim remaining unreleased funds after partial milestone release", async function () {
+      await contract.verifyCampaign(1);
+      await contract.releaseMilestoneTranche(1, 0); // Releases 0.3 ETH
+
+      await expect(contract.connect(hospitalRecipient).claimFunds(1))
+        .to.emit(contract, "FundsClaimed")
+        .withArgs(1, hospitalRecipient.address, ethers.parseEther("0.7"));
+
+      expect(await contract.releasedAmounts(1)).to.equal(ethers.parseEther("1.0"));
+      const campaign = await contract.campaigns(1);
+      expect(campaign.isClaimed).to.be.true;
+    });
+
+    it("Should not mark campaign as claimed if step 2 is released before steps 0 and 1", async function () {
+      await contract.verifyCampaign(1);
+      await contract.releaseMilestoneTranche(1, 2); // Release 30% first
+
+      const campaign = await contract.campaigns(1);
+      expect(campaign.isClaimed).to.be.false;
+    });
+
+    it("Should revert createCampaign with zero recipient address", async function () {
+      await expect(
+        contract.createCampaign(ethers.ZeroAddress, targetAmount, durationInDays, ipfsHash)
+      ).to.be.revertedWith("Recipient address cannot be zero");
+    });
   });
 });

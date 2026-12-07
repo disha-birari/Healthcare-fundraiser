@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useWriteContract, useAccount, useWaitForTransactionReceipt, useConnect, useChainId, useSwitchChain } from 'wagmi';
 import { hardhat, sepolia } from 'wagmi/chains';
 import { parseEther } from 'viem';
@@ -15,16 +15,15 @@ interface DonateOnChainProps {
 }
 
 export default function DonateOnChain({ campaignId, onSuccess, donationAmountInInr }: DonateOnChainProps) {
-  const { isConnected, address } = useAccount();
+  const { isConnected } = useAccount();
   const { connectors, connect } = useConnect();
   const chainId = useChainId();
   const { switchChain } = useSwitchChain();
-  const [isZkShieldEnabled, setIsZkShieldEnabled] = useState(false);
   
   // Convert INR to approximate ETH (e.g. 1 ETH = ~₹300,000) for simulation purposes
   const inrToEthRate = 300000;
   const [customEthAmount, setCustomEthAmount] = useState<string | null>(null);
-  const calculatedEth = (donationAmountInInr / inrToEthRate).toFixed(4);
+  const calculatedEth = Math.max(0.0001, donationAmountInInr / inrToEthRate).toFixed(4);
   const ethAmount = customEthAmount !== null ? customEthAmount : calculatedEth;
 
   const isSupportedChain = chainId === hardhat.id || chainId === sepolia.id;
@@ -35,8 +34,11 @@ export default function DonateOnChain({ campaignId, onSuccess, donationAmountInI
     hash,
   });
 
+  const handledHashRef = useRef<string | null>(null);
+
   useEffect(() => {
-    if (isSuccess && hash) {
+    if (isSuccess && hash && handledHashRef.current !== hash) {
+      handledHashRef.current = hash;
       onSuccess(hash);
     }
   }, [isSuccess, hash, onSuccess]);
@@ -51,6 +53,12 @@ export default function DonateOnChain({ campaignId, onSuccess, donationAmountInI
   const handleDonate = async () => {
     if (!isConnected) {
       alert("Please connect your MetaMask wallet first!");
+      return;
+    }
+
+    const parsedNumeric = Number(ethAmount);
+    if (!ethAmount || !Number.isFinite(parsedNumeric) || parsedNumeric <= 0) {
+      alert("Please enter a valid ETH donation amount greater than zero.");
       return;
     }
 
@@ -69,8 +77,6 @@ export default function DonateOnChain({ campaignId, onSuccess, donationAmountInI
       alert(msg);
     }
   };
-
-  const donorTier = donationAmountInInr >= 10000 ? "DIAMOND PHILANTHROPIST" : donationAmountInInr >= 5000 ? "GOLD PHILANTHROPIST" : "SILVER PHILANTHROPIST";
 
   return (
     <div className="space-y-4">
@@ -97,7 +103,7 @@ export default function DonateOnChain({ campaignId, onSuccess, donationAmountInI
         <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4.5 space-y-4">
           <div className="flex justify-between items-center text-xs">
             <span className="text-slate-400 font-bold uppercase tracking-wider text-[9px]">Conversion estimate</span>
-            <span className="font-bold text-slate-600">₹1 ETH ≈ ₹{inrToEthRate.toLocaleString()}</span>
+            <span className="font-bold text-slate-600">1 ETH ≈ ₹{inrToEthRate.toLocaleString()}</span>
           </div>
 
           <div className="grid grid-cols-2 gap-4">
@@ -120,28 +126,9 @@ export default function DonateOnChain({ campaignId, onSuccess, donationAmountInI
             </div>
           </div>
 
-          {/* Zero-Knowledge Privacy Shield Option */}
-          <div className="flex items-center justify-between bg-slate-900 text-slate-200 p-3 rounded-xl border border-slate-800 text-[10px]">
-            <div className="space-y-0.5">
-              <span className="font-bold text-cyan-400 block">🛡️ ZK-SNARK Privacy Shield</span>
-              <span className="text-slate-400 block text-[9px]">
-                {isZkShieldEnabled ? "Identity masked on-chain (Zero-Knowledge Proof)" : "Standard Web3 Wallet Public Identity"}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setIsZkShieldEnabled(!isZkShieldEnabled)}
-              className={`px-2.5 py-1 rounded-lg font-bold text-[9px] transition-all border ${
-                isZkShieldEnabled ? "bg-cyan-500 border-cyan-400 text-slate-950" : "bg-slate-800 border-slate-700 text-slate-300"
-              }`}
-            >
-              {isZkShieldEnabled ? "ZK SHIELD ACTIVE" : "ENABLE ZK SHIELD"}
-            </button>
-          </div>
-
           {/* Transaction Status Indicator */}
           {hash && (
-            <div className="bg-slate-950 text-slate-200 p-3.5 rounded-xl text-[10px] font-mono leading-relaxed space-y-2 border border-slate-800">
+            <div className="bg-slate-900 text-slate-200 p-3 rounded-xl text-[10px] font-mono leading-relaxed space-y-1">
               <div className="text-cyan-400 font-bold flex justify-between items-center">
                 <span>Transaction Dispatched!</span>
                 <a
@@ -153,30 +140,23 @@ export default function DonateOnChain({ campaignId, onSuccess, donationAmountInI
                   Sepolia Etherscan ↗
                 </a>
               </div>
-              <div className="truncate text-slate-300">Hash: {hash}</div>
+              <div className="truncate">Hash: {hash}</div>
               <div className="text-slate-400">
-                {isConfirming ? "⏳ Confirming block validation..." : "✅ Validated successfully on EVM!"}
+                {isConfirming ? "⏳ Confirming block validation..." : "✅ Validated successfully!"}
               </div>
-
-              {/* On-Chain Holographic Philanthropist NFT Badge */}
-              {isSuccess && (
-                <div className="mt-2 p-3 bg-gradient-to-r from-slate-900 via-cyan-950 to-slate-900 rounded-xl border border-cyan-500/40 text-center space-y-1">
-                  <span className="text-[9px] text-amber-400 font-black tracking-widest uppercase block">🏆 ON-CHAIN PHILANTHROPIST CERTIFICATE BADGE</span>
-                  <span className="text-xs font-black text-cyan-300 block font-mono">{donorTier}</span>
-                  <div className="text-[8px] text-slate-400 font-mono">
-                    Owner Wallet: {address ? `${address.slice(0, 6)}...${address.slice(-4)}` : "0x...000"}
-                  </div>
-                  <span className="inline-block bg-cyan-900/60 text-cyan-300 text-[8px] font-bold px-2 py-0.5 rounded-full border border-cyan-500/30">
-                    IMMUTABLE PROOF OF BENEFICENCE
-                  </span>
-                </div>
-              )}
             </div>
           )}
 
           {error && (
-            <div className="text-[10px] text-rose-500 leading-snug">
-              <strong>Error:</strong> {error.message.includes("User rejected") ? "Transaction rejected by user in MetaMask." : error.message}
+            <div className="bg-rose-50 border border-rose-200 p-2.5 rounded-xl text-[10px] text-rose-600 leading-snug space-y-1">
+              <span className="font-bold block">⚠️ Transaction Error</span>
+              <p>
+                {error.message.includes("User rejected")
+                  ? "Transaction was canceled in MetaMask."
+                  : error.message.includes("Nonce") || error.message.includes("nonce") || error.message.includes("Internal JSON-RPC error")
+                  ? "MetaMask transaction nonce mismatch. Fix: Open MetaMask -> Settings -> Advanced -> Clear activity tab data."
+                  : error.message.slice(0, 150) + "..."}
+              </p>
             </div>
           )}
 

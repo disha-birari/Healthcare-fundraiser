@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { useWriteContract, useAccount, useWaitForTransactionReceipt, useConnect } from 'wagmi';
+import React, { useState, useEffect, useRef } from 'react';
+import { useWriteContract, useAccount, useWaitForTransactionReceipt, useConnect, useChainId, useSwitchChain } from 'wagmi';
+import { hardhat, sepolia } from 'wagmi/chains';
 import MediTrustABI from '@/lib/abi/MediTrustABI.json';
 import { MEDITRUST_CONTRACT_ADDRESS, getEtherscanTxUrl, getEtherscanAddressUrl } from '@/lib/web3Config';
 import { ConnectButton } from '@rainbow-me/rainbowkit';
@@ -29,8 +30,12 @@ export default function MilestoneReleaseOnChain({
 }: MilestoneReleaseProps) {
   const { isConnected } = useAccount();
   const { connectors, connect } = useConnect();
+  const chainId = useChainId();
+  const { switchChain } = useSwitchChain();
+  const isSupportedChain = chainId === hardhat.id || chainId === sepolia.id;
   const [activeActionStep, setActiveActionStep] = useState<number | null>(null);
   const [isVerifying, setIsVerifying] = useState(false);
+  const handledHashRef = useRef<string | null>(null);
 
   const handleDirectConnect = () => {
     const injectedConn = connectors.find(c => c.id === 'injected' || c.name.toLowerCase().includes('metamask')) || connectors[0];
@@ -46,7 +51,8 @@ export default function MilestoneReleaseOnChain({
   });
 
   useEffect(() => {
-    if (isSuccess && hash) {
+    if (isSuccess && hash && handledHashRef.current !== hash) {
+      handledHashRef.current = hash;
       if (isVerifying) {
         if (onVerifiedOnChain) onVerifiedOnChain(hash);
         const timer = setTimeout(() => setIsVerifying(false), 0);
@@ -117,7 +123,7 @@ export default function MilestoneReleaseOnChain({
           <div className="flex items-center space-x-2">
             <span className="text-emerald-400 font-black text-xs uppercase tracking-widest font-mono">🔐 Smart Contract Escrow</span>
             <span className="bg-slate-800 text-slate-300 text-[9px] font-mono px-2 py-0.5 rounded border border-slate-700">
-              Sepolia Testnet
+              {chainId === hardhat.id ? 'Hardhat Local (31337)' : chainId === sepolia.id ? 'Sepolia Testnet' : 'Unsupported Network'}
             </span>
           </div>
           <h4 className="text-sm font-extrabold text-white mt-1">3-Tranche Milestone Payouts — {patientName}</h4>
@@ -166,13 +172,36 @@ export default function MilestoneReleaseOnChain({
             {!isHospitalVerified && (
               <button
                 onClick={handleVerifyOnChain}
-                disabled={isPending || isConfirming}
+                disabled={isPending || isConfirming || !isSupportedChain}
                 className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold px-3.5 py-1.5 rounded-lg shadow-md transition-all cursor-pointer disabled:opacity-50"
               >
                 {isPending && isVerifying ? 'Signing...' : isConfirming && isVerifying ? 'Confirming...' : '✔ Authorize & Verify On-Chain'}
               </button>
             )}
           </div>
+
+          {!isSupportedChain && (
+            <div className="bg-amber-500/10 border border-amber-500/30 p-3 rounded-xl text-center space-y-2">
+              <span className="text-xs font-bold text-amber-400 block">⚠️ Wrong Network Detected</span>
+              <p className="text-[10px] text-amber-200">Switch to Hardhat Localhost or Sepolia to manage on-chain escrow releases.</p>
+              <div className="flex justify-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => switchChain?.({ chainId: hardhat.id })}
+                  className="px-3 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-[10px] font-bold cursor-pointer"
+                >
+                  Switch to Hardhat (31337)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => switchChain?.({ chainId: sepolia.id })}
+                  className="px-3 py-1.5 bg-slate-700 hover:bg-slate-800 text-white rounded-lg text-[10px] font-bold cursor-pointer"
+                >
+                  Switch to Sepolia
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* 3 Milestone Tranches */}
           <div className="space-y-3">
@@ -191,7 +220,7 @@ export default function MilestoneReleaseOnChain({
 
                   <button
                     onClick={() => handleReleaseTranche(m.step)}
-                    disabled={!isHospitalVerified || isPending || isConfirming}
+                    disabled={!isHospitalVerified || isPending || isConfirming || !isSupportedChain}
                     className="w-full bg-cyan-600 hover:bg-cyan-500 text-white text-[11px] font-bold py-2 rounded-lg transition-all shadow cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     {isPending && activeActionStep === m.step
