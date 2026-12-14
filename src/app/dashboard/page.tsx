@@ -75,6 +75,7 @@ export type AuditedCampaign = Campaign & {
 };
 
 const LiveMap = dynamic(() => import("@/components/LiveMap"), { ssr: false });
+const ClinicalHuman3D = dynamic(() => import("@/components/ClinicalHuman3D"), { ssr: false });
 
 const mumbaiRoute = [
   { lat: 19.0760, lng: 72.8777 },
@@ -104,9 +105,9 @@ function getDistanceFromLatLonInKm(lat1: number, lon1: number, lat2: number, lon
   const a =
     Math.sin(dLat / 2) * Math.sin(dLat / 2) +
     Math.cos(lat1 * (Math.PI / 180)) *
-      Math.cos(lat2 * (Math.PI / 180)) *
-      Math.sin(dLon / 2) *
-      Math.sin(dLon / 2);
+    Math.cos(lat2 * (Math.PI / 180)) *
+    Math.sin(dLon / 2) *
+    Math.sin(dLon / 2);
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   return R * c;
 }
@@ -910,13 +911,12 @@ export default function DashboardPage() {
             className="fixed top-20 right-6 z-50 max-w-sm"
           >
             <div
-              className={`rounded-xl border px-4 py-3 shadow-lg flex items-center gap-3 text-xs font-medium backdrop-blur-md ${
-                toast.type === "success"
+              className={`rounded-xl border px-4 py-3 shadow-lg flex items-center gap-3 text-xs font-medium backdrop-blur-md ${toast.type === "success"
                   ? "bg-[#ECFDF5]/95 border-[#A7F3D0] text-[#065F46]"
                   : toast.type === "error"
-                  ? "bg-rose-50/95 border-rose-200 text-rose-800"
-                  : "bg-white/95 border-[#E5E7EB] text-[#111827]"
-              }`}
+                    ? "bg-rose-50/95 border-rose-200 text-rose-800"
+                    : "bg-white/95 border-[#E5E7EB] text-[#111827]"
+                }`}
             >
               {toast.type === "success" ? (
                 <CheckCircle2 className="w-4 h-4 shrink-0 text-[#059669]" />
@@ -967,9 +967,8 @@ export default function DashboardPage() {
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`relative flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-                    isActive ? "text-[#111827]" : "text-[#6B7280] hover:text-[#111827]"
-                  }`}
+                  className={`relative flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${isActive ? "text-[#111827]" : "text-[#6B7280] hover:text-[#111827]"
+                    }`}
                 >
                   {isActive && (
                     <motion.span
@@ -1081,6 +1080,20 @@ export default function DashboardPage() {
               transition={{ duration: 0.2 }}
               className="space-y-6"
             >
+              {/* 3D Clinical Digital Twin */}
+              <ClinicalHuman3D
+                patientName={(selectedCampaign || filteredCampaigns[0] || campaigns[0])?.patientName}
+                disease={(selectedCampaign || filteredCampaigns[0] || campaigns[0])?.disease}
+                hospitalName={(selectedCampaign || filteredCampaigns[0] || campaigns[0])?.hospitalName}
+                trustScore={
+                  (selectedCampaign || filteredCampaigns[0] || campaigns[0])?.aiTrustScore ||
+                  ((selectedCampaign || filteredCampaigns[0] || campaigns[0])
+                    ? calculateTrustScore(selectedCampaign || filteredCampaigns[0] || campaigns[0])
+                    : 94)
+                }
+                isVerified={(selectedCampaign || filteredCampaigns[0] || campaigns[0])?.isHospitalVerified}
+              />
+
               {/* Search & Filter Bar */}
               <div className="surface-card p-4 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div className="relative flex-1">
@@ -1105,17 +1118,16 @@ export default function DashboardPage() {
                         key={level}
                         type="button"
                         onClick={() => setUrgencyFilter(level)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                          isSelected
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${isSelected
                             ? level === "Critical"
                               ? "bg-rose-600 text-white"
                               : level === "Moderate"
-                              ? "bg-amber-600 text-white"
-                              : level === "Stable"
-                              ? "bg-[#059669] text-white"
-                              : "bg-[#111827] text-white"
+                                ? "bg-amber-600 text-white"
+                                : level === "Stable"
+                                  ? "bg-[#059669] text-white"
+                                  : "bg-[#111827] text-white"
                             : "bg-[#F3F1EC] text-[#4B5563] hover:bg-[#E5E7EB]"
-                        }`}
+                          }`}
                       >
                         {level === "all" ? "All Cases" : level}
                       </button>
@@ -1148,13 +1160,12 @@ export default function DashboardPage() {
                         <div className="p-5 border-b border-[#E5E7EB] bg-[#FAF9F6]/70 space-y-3">
                           <div className="flex items-center justify-between gap-2">
                             <span
-                              className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${
-                                urgencyCat.label === "Critical"
+                              className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${urgencyCat.label === "Critical"
                                   ? "bg-rose-50 text-rose-700 border-rose-200"
                                   : urgencyCat.label === "Moderate"
-                                  ? "bg-amber-50 text-amber-700 border-amber-200"
-                                  : "bg-[#ECFDF5] text-[#059669] border-[#A7F3D0]"
-                              }`}
+                                    ? "bg-amber-50 text-amber-700 border-amber-200"
+                                    : "bg-[#ECFDF5] text-[#059669] border-[#A7F3D0]"
+                                }`}
                             >
                               {urgencyCat.label} Priority
                             </span>
@@ -1505,14 +1516,14 @@ export default function DashboardPage() {
                       return (
                         <div className="mt-2.5 space-y-2">
                           <div className="flex items-center justify-between text-xs tabular-nums">
-                            <span className="font-semibold text-white">
+                            <span className="font-semibold text-[#111827]">
                               {cat.label} ({urgency}%)
                             </span>
-                            <span className="text-slate-400 text-[11px]">Severity weight 0.5</span>
+                            <span className="text-[#6B7280] text-[11px]">Severity weight 0.5</span>
                           </div>
-                          <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
+                          <div className="w-full bg-[#F3F1EC] h-2 rounded-full overflow-hidden">
                             <div
-                              className="bg-teal-400 h-full rounded-full transition-all duration-300"
+                              className="bg-[#0F766E] h-full rounded-full transition-all duration-300"
                               style={{ width: `${urgency}%` }}
                             />
                           </div>
@@ -1522,7 +1533,7 @@ export default function DashboardPage() {
                   </div>
 
                   <div>
-                    <span className="text-[10px] font-mono text-slate-400 uppercase tracking-widest">
+                    <span className="text-[10px] font-mono text-[#6B7280] uppercase tracking-widest">
                       Calculated Trust Index
                     </span>
                     {(() => {
@@ -1670,11 +1681,10 @@ export default function DashboardPage() {
                             <button
                               type="button"
                               onClick={() => toggleVerification(c.id!)}
-                              className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors border cursor-pointer inline-flex items-center gap-1.5 ${
-                                c.isHospitalVerified
+                              className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors border cursor-pointer inline-flex items-center gap-1.5 ${c.isHospitalVerified
                                   ? "bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46] hover:bg-[#D1FAE5]"
                                   : "bg-white border-[#E5E7EB] text-[#111827] hover:bg-[#F3F1EC]"
-                              }`}
+                                }`}
                             >
                               {c.isHospitalVerified && <CheckCircle2 className="w-3.5 h-3.5" />}
                               <span>{c.isHospitalVerified ? "Verified" : "Verify Case"}</span>
@@ -1755,11 +1765,10 @@ export default function DashboardPage() {
                             key={status}
                             type="button"
                             onClick={() => setSurgeryStatus(status)}
-                            className={`py-2 rounded-lg text-[11px] font-semibold transition-colors border cursor-pointer ${
-                              surgeryStatus === status
+                            className={`py-2 rounded-lg text-[11px] font-semibold transition-colors border cursor-pointer ${surgeryStatus === status
                                 ? "bg-[#0F766E] border-[#0F766E] text-white"
                                 : "bg-[#FAF9F6] border-[#E5E7EB] text-[#4B5563] hover:bg-[#F3F1EC]"
-                            }`}
+                              }`}
                           >
                             {status}
                           </button>
@@ -1843,21 +1852,19 @@ export default function DashboardPage() {
                       return (
                         <div
                           key={index}
-                          className={`border rounded-xl p-4 flex items-center justify-between transition-colors ${
-                            index === 0
+                          className={`border rounded-xl p-4 flex items-center justify-between transition-colors ${index === 0
                               ? "bg-[#F0FDFA] border-[#99F6E4]"
                               : "bg-[#FAF9F6] border-[#E5E7EB]"
-                          }`}
+                            }`}
                         >
                           <div className="flex items-center gap-3.5">
                             <span
-                              className={`w-8 h-8 rounded-lg flex items-center justify-center text-xs font-mono font-bold ${
-                                index === 0
+                              className={`w-8 h-8 rounded-lg flex items-center justify-center text-xs font-mono font-bold ${index === 0
                                   ? "bg-[#0F766E] text-white"
                                   : isTop3
-                                  ? "bg-[#111827] text-white"
-                                  : "bg-white border border-[#E5E7EB] text-[#4B5563]"
-                              }`}
+                                    ? "bg-[#111827] text-white"
+                                    : "bg-white border border-[#E5E7EB] text-[#4B5563]"
+                                }`}
                             >
                               {rankLabel}
                             </span>
@@ -1959,22 +1966,20 @@ export default function DashboardPage() {
                             key={amb.id}
                             type="button"
                             onClick={() => amb.id && setSelectedAmbulanceId(amb.id)}
-                            className={`w-full text-left p-4 rounded-xl border transition-colors flex flex-col space-y-2.5 cursor-pointer ${
-                              isSelected
+                            className={`w-full text-left p-4 rounded-xl border transition-colors flex flex-col space-y-2.5 cursor-pointer ${isSelected
                                 ? "bg-[#F0FDFA] text-[#111827] border-[#0F766E] ring-1 ring-[#0F766E]/20"
                                 : "bg-[#FAF9F6] hover:bg-[#F3F1EC] text-[#111827] border-[#E5E7EB]"
-                            }`}
+                              }`}
                           >
                             <div className="flex items-center justify-between w-full">
                               <span className="text-xs font-semibold font-mono">{amb.vehicleNumber}</span>
                               <span
-                                className={`text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full border ${
-                                  amb.status === "In Transit"
+                                className={`text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full border ${amb.status === "In Transit"
                                     ? "bg-[#F0FDFA] text-[#0F766E] border-[#99F6E4]"
                                     : amb.status === "Arrived"
-                                    ? "bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]"
-                                    : "bg-amber-50 text-amber-700 border-amber-200"
-                                }`}
+                                      ? "bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]"
+                                      : "bg-amber-50 text-amber-700 border-amber-200"
+                                  }`}
                               >
                                 {amb.status}
                               </span>
@@ -1992,11 +1997,10 @@ export default function DashboardPage() {
                             <a
                               href={`tel:${amb.driverPhone}`}
                               onClick={(e) => e.stopPropagation()}
-                              className={`w-full py-1.5 rounded-lg text-[11px] font-semibold text-center border inline-flex items-center justify-center gap-1.5 transition-colors ${
-                                isSelected
+                              className={`w-full py-1.5 rounded-lg text-[11px] font-semibold text-center border inline-flex items-center justify-center gap-1.5 transition-colors ${isSelected
                                   ? "bg-[#0F766E] border-[#0F766E] text-white hover:bg-[#0D625B]"
                                   : "bg-white border-[#E5E7EB] text-[#111827] hover:bg-[#FAF9F6]"
-                              }`}
+                                }`}
                             >
                               <Phone className="w-3 h-3" />
                               <span>Call Driver</span>
@@ -2167,11 +2171,10 @@ export default function DashboardPage() {
                             return (
                               <div
                                 key={h.id}
-                                className={`border rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-4 transition-colors ${
-                                  isTarget
+                                className={`border rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-4 transition-colors ${isTarget
                                     ? "bg-[#F0FDFA] border-[#99F6E4]"
                                     : "bg-[#FAF9F6] border-[#E5E7EB] hover:bg-[#F3F1EC]"
-                                }`}
+                                  }`}
                               >
                                 <div className="space-y-1">
                                   <div className="flex items-center flex-wrap gap-2">
@@ -2212,11 +2215,10 @@ export default function DashboardPage() {
                                       });
                                       showToast(`Destination set to ${h.name}`, "success");
                                     }}
-                                    className={`px-3 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-                                      isTarget
+                                    className={`px-3 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${isTarget
                                         ? "bg-[#0F766E] border-[#0F766E] text-white"
                                         : "bg-white border-[#E5E7EB] text-[#111827] hover:bg-[#F3F1EC]"
-                                    }`}
+                                      }`}
                                   >
                                     {isTarget ? "Destination Set" : "Set Destination"}
                                   </button>
@@ -2466,14 +2468,13 @@ export default function DashboardPage() {
                           </span>
                           <h3 className="text-lg font-bold text-[#111827] mt-2">
                             {isZkAnonymous
-                              ? `ZK-Verified Patient (#${
-                                  (((triageResult.patientName || "Anon")
-                                    .split("")
-                                    .reduce((acc: number, c: string) => acc + c.charCodeAt(0), 0) *
-                                    19) %
-                                    9000) +
-                                  1000
-                                })`
+                              ? `ZK-Verified Patient (#${(((triageResult.patientName || "Anon")
+                                .split("")
+                                .reduce((acc: number, c: string) => acc + c.charCodeAt(0), 0) *
+                                19) %
+                                9000) +
+                              1000
+                              })`
                               : triageResult.patientName}
                           </h3>
                           <p className="text-xs text-[#6B7280]">
@@ -2482,11 +2483,10 @@ export default function DashboardPage() {
                         </div>
 
                         <span
-                          className={`px-3 py-1 rounded-full text-xs font-semibold ${
-                            triageResult.urgencyLevel === "Critical"
+                          className={`px-3 py-1 rounded-full text-xs font-semibold ${triageResult.urgencyLevel === "Critical"
                               ? "bg-rose-50 text-rose-700 border border-rose-200"
                               : "bg-amber-50 text-amber-700 border border-amber-200"
-                          }`}
+                            }`}
                         >
                           {triageResult.urgencyLevel} Urgency
                         </span>
@@ -2590,9 +2590,8 @@ export default function DashboardPage() {
                     {calculateTrustScore(selectedCampaign)}% Trust
                   </span>
                   <span
-                    className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${
-                      getUrgencyCategory(calculateUrgencyScore(selectedCampaign)).bgColor
-                    } ${getUrgencyCategory(calculateUrgencyScore(selectedCampaign)).color}`}
+                    className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${getUrgencyCategory(calculateUrgencyScore(selectedCampaign)).bgColor
+                      } ${getUrgencyCategory(calculateUrgencyScore(selectedCampaign)).color}`}
                   >
                     {getUrgencyCategory(calculateUrgencyScore(selectedCampaign)).label} Priority
                   </span>
@@ -2679,11 +2678,10 @@ export default function DashboardPage() {
                       <div className="bg-white border border-[#E5E7EB] p-3 rounded-xl text-center">
                         <span className="text-[10px] font-mono text-[#6B7280] block uppercase">Fraud Risk Rate</span>
                         <span
-                          className={`text-xl font-bold block mt-1 tabular-nums ${
-                            selectedCampaign.aiFraudProbability && selectedCampaign.aiFraudProbability > 30
+                          className={`text-xl font-bold block mt-1 tabular-nums ${selectedCampaign.aiFraudProbability && selectedCampaign.aiFraudProbability > 30
                               ? "text-rose-600"
                               : "text-[#0F766E]"
-                          }`}
+                            }`}
                         >
                           {selectedCampaign.aiFraudProbability || 0}%
                         </span>
@@ -2993,11 +2991,10 @@ export default function DashboardPage() {
                         key={amt}
                         type="button"
                         onClick={() => setDonationAmount(amt)}
-                        className={`py-2 rounded-lg text-xs font-semibold transition-colors border cursor-pointer tabular-nums ${
-                          donationAmount === amt
+                        className={`py-2 rounded-lg text-xs font-semibold transition-colors border cursor-pointer tabular-nums ${donationAmount === amt
                             ? "bg-[#0F766E] border-[#0F766E] text-white"
                             : "bg-[#FAF9F6] border-[#E5E7EB] text-[#111827] hover:bg-[#F3F1EC]"
-                        }`}
+                          }`}
                       >
                         ₹{amt.toLocaleString()}
                       </button>
@@ -3021,9 +3018,8 @@ export default function DashboardPage() {
                             key={ch.id}
                             type="button"
                             onClick={() => setPaymentMethod(ch.id as "upi" | "card" | "blockchain")}
-                            className={`py-2 rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
-                              active ? "bg-white text-[#0F766E] shadow-2xs" : "text-[#6B7280] hover:text-[#111827]"
-                            }`}
+                            className={`py-2 rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${active ? "bg-white text-[#0F766E] shadow-2xs" : "text-[#6B7280] hover:text-[#111827]"
+                              }`}
                           >
                             <Icon className="w-3.5 h-3.5" />
                             <span>{ch.label}</span>
@@ -3049,9 +3045,8 @@ export default function DashboardPage() {
                       <div className="flex items-center gap-4">
                         {(() => {
                           const upiAddress = MERCHANT_UPI_ID;
-                          const upiLink = `upi://pay?pa=${upiAddress}&pn=MediTrust%20Escrow&am=${
-                            donationAmount || 5000
-                          }&cu=INR&tn=MediTrust%20Escrow%20Deposit`;
+                          const upiLink = `upi://pay?pa=${upiAddress}&pn=MediTrust%20Escrow&am=${donationAmount || 5000
+                            }&cu=INR&tn=MediTrust%20Escrow%20Deposit`;
                           const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent(
                             upiLink
                           )}&color=0F766E`;
