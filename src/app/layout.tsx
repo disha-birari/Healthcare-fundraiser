@@ -16,10 +16,10 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "MediTrust — Verified Clinical Crowdfunding & Escrow",
+  title: "MediTrust — Verified Medical Crowdfunding & Clinical Escrow",
   description:
-    "AI-audited medical crowdfunding and milestone-based smart contract escrow for verified hospital treatments.",
-  keywords: ["hospital", "healthcare", "medical crowdfunding", "escrow", "clinical audit"],
+    "Institutional-grade medical crowdfunding powered by AI document verification, milestone-locked smart contract escrow, and real-time hospital settlement.",
+  keywords: ["hospital", "healthcare", "medical", "crowdfunding", "escrow", "blockchain"],
 };
 
 export default function RootLayout({
@@ -30,9 +30,9 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${plusJakarta.variable} ${jetbrainsMono.variable} h-full antialiased font-sans`}
+      className={`${plusJakarta.variable} ${jetbrainsMono.variable} h-full antialiased scroll-smooth`}
     >
-      <body className="min-h-full flex flex-col bg-[#FAF9F6] text-[#111827]">
+      <body className="min-h-full flex flex-col font-sans bg-[#F8FAFC] text-[#0F172A] selection:bg-[#0F766E]/15 selection:text-[#0F766E]">
         <Web3Providers>
           {children}
         </Web3Providers>

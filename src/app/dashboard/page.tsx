@@ -983,8 +983,8 @@ export default function DashboardPage() {
             })}
           </nav>
 
-          <div className="shrink-0 hidden md:block">
-            <ConnectButton label="Connect Wallet" />
+          <div className="shrink-0">
+            <ConnectButton label="Wallet" accountStatus={{ smallScreen: "avatar", largeScreen: "full" }} chainStatus={{ smallScreen: "icon", largeScreen: "full" }} showBalance={{ smallScreen: false, largeScreen: true }} />
           </div>
         </div>
       </header>
@@ -1209,6 +1209,18 @@ export default function DashboardPage() {
                               <div>
                                 <span className="font-semibold text-[#111827] block">AI Funding Projection</span>
                                 {getPredictiveIndicator(c)}
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-3 gap-1.5 text-[10px] font-mono text-center">
+                              <div className="py-1 rounded bg-[#F0FDFA] text-[#0F766E] border border-[#CCFBF1]">
+                                30% Intake
+                              </div>
+                              <div className="py-1 rounded bg-[#FAF9F6] text-[#6B7280] border border-[#E5E7EB]">
+                                40% Surgery
+                              </div>
+                              <div className="py-1 rounded bg-[#FAF9F6] text-[#6B7280] border border-[#E5E7EB]">
+                                30% Discharge
                               </div>
                             </div>
                           </div>
@@ -3253,6 +3265,19 @@ export default function DashboardPage() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Console Footer */}
+      <footer className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-14 pt-6 border-t border-[#E5E7EB] flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#6B7280]">
+        <p>&copy; {new Date().getFullYear()} MediTrust Clinical Console &middot; 3-Tranche Medical Escrow</p>
+        <div className="flex items-center gap-5">
+          <Link href="/" className="hover:text-[#111827] transition-colors">
+            Overview
+          </Link>
+          <Link href="/login" className="hover:text-[#111827] transition-colors">
+            Portal Sign In
+          </Link>
+        </div>
+      </footer>
     </div>
   );
 }
