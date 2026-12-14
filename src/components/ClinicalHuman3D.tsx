@@ -61,19 +61,25 @@ const BODY_FRAGMENT_SHADER = `
     vec3 normal = normalize(vNormal);
     vec3 viewDir = normalize(vViewDir);
 
-    // Fresnel rim lighting for volumetric clinical depth
-    float fresnel = pow(1.0 - max(dot(normal, viewDir), 0.0), 2.2);
+    // Volumetric Fresnel rim lighting
+    float fresnel = pow(1.0 - max(dot(normal, viewDir), 0.0), 2.0);
 
-    // Fine anatomical surface contour lines
-    float contour = sin(vWorldPos.y * 56.0) * 0.5 + 0.5;
-    contour = smoothstep(0.88, 0.99, contour) * 0.10;
+    // Subtle anatomical horizontal contour lines
+    float contour = sin(vWorldPos.y * 54.0) * 0.5 + 0.5;
+    contour = smoothstep(0.88, 0.99, contour) * 0.14;
 
-    // Smooth vertical MRI/CT scan plane
+    // Holographic biometric surface node matrix (subtle glowing points)
+    float gridX = sin(vWorldPos.x * 48.0);
+    float gridY = sin(vWorldPos.y * 48.0);
+    float gridZ = sin(vWorldPos.z * 48.0);
+    float nodeDot = smoothstep(0.92, 0.995, gridX * gridY * gridZ) * 0.55;
+
+    // Smooth vertical scan band
     float scanDist = abs(vWorldPos.y - uScanY);
-    float scanBand = exp(-scanDist * 16.0) * 0.72;
+    float scanBand = exp(-scanDist * 14.0) * 0.65;
 
-    vec3 color = mix(uPrimaryColor, uHighlightColor, clamp(fresnel * 0.85 + scanBand, 0.0, 1.0));
-    float alpha = clamp(uOpacity * (0.12 + fresnel * 0.76 + contour + scanBand * 0.6), 0.0, 0.90);
+    vec3 color = mix(uPrimaryColor, uHighlightColor, clamp(fresnel * 0.85 + scanBand + nodeDot, 0.0, 1.0));
+    float alpha = clamp(uOpacity * (0.18 + fresnel * 0.78 + contour + nodeDot * 0.45 + scanBand * 0.5), 0.0, 0.95);
 
     gl_FragColor = vec4(color, alpha);
   }
@@ -135,7 +141,7 @@ function createSculptedTorsoGeometry(): THREE.BufferGeometry {
       const cosT = Math.cos(theta);
       const sinT = Math.sin(theta);
 
-      let localRx = rx;
+      const localRx = rx;
       let localRz = rz;
 
       // Pectoral & sternum definition (anterior chest, sinT > 0)
@@ -351,19 +357,19 @@ export default function ClinicalHuman3D({
     camera.position.set(0, 0.22, 4.45);
     camera.lookAt(0, 0.02, 0);
 
-    // Studio 3-point lighting for realistic anatomical depth
-    const ambientLight = new THREE.AmbientLight(0xf8fafc, 0.95);
+    // Studio 3-point holographic lighting
+    const ambientLight = new THREE.AmbientLight(0xbae6fd, 0.9);
     scene.add(ambientLight);
 
-    const keyLight = new THREE.DirectionalLight(0xffffff, 1.5);
+    const keyLight = new THREE.DirectionalLight(0xe0f2fe, 1.6);
     keyLight.position.set(3, 5, 4);
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0x0d9488, 1.3);
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.5);
     rimLight.position.set(-4, 2, -3);
     scene.add(rimLight);
 
-    const fillLight = new THREE.PointLight(0x059669, 0.85, 10);
+    const fillLight = new THREE.PointLight(0x0ea5e9, 1.1, 10);
     fillLight.position.set(0, -1.5, 2.5);
     scene.add(fillLight);
 
@@ -375,16 +381,16 @@ export default function ClinicalHuman3D({
     humanGroup.position.y = -0.06;
     rootGroup.add(humanGroup);
 
-    // Shared Translucent Fresnel Body Material
+    // Shared Translucent Holographic Cyan-Blue Body Material
     const bodyShaderMat = new THREE.ShaderMaterial({
       vertexShader: BODY_VERTEX_SHADER,
       fragmentShader: BODY_FRAGMENT_SHADER,
       uniforms: {
         uTime: { value: 0 },
         uScanY: { value: 0 },
-        uPrimaryColor: { value: new THREE.Color('#0F766E') },
-        uHighlightColor: { value: new THREE.Color('#14B8A6') },
-        uOpacity: { value: 0.92 },
+        uPrimaryColor: { value: new THREE.Color('#0284C7') },
+        uHighlightColor: { value: new THREE.Color('#BAE6FD') },
+        uOpacity: { value: 0.95 },
       },
       transparent: true,
       depthWrite: false,
@@ -392,10 +398,10 @@ export default function ClinicalHuman3D({
     });
 
     const wireframeMat = new THREE.MeshBasicMaterial({
-      color: 0x0f766e,
+      color: 0x38bdf8,
       wireframe: true,
       transparent: true,
-      opacity: 0.032,
+      opacity: 0.05,
     });
 
     // 1. Anatomically Sculpted Torso
@@ -436,23 +442,43 @@ export default function ClinicalHuman3D({
       );
       humanGroup.add(new THREE.Mesh(armGeo, bodyShaderMat));
 
-      // Sculpted palm + finger taper
+      // Sculpted palm + 5 anatomical fingers (anatomical open-palm pose)
       const handCurve = new THREE.CatmullRomCurve3([
         new THREE.Vector3(side * 0.41, -0.37, 0.08),
-        new THREE.Vector3(side * 0.42, -0.44, 0.09),
-        new THREE.Vector3(side * 0.425, -0.52, 0.095),
+        new THREE.Vector3(side * 0.43, -0.43, 0.09),
+        new THREE.Vector3(side * 0.44, -0.47, 0.095),
       ]);
       const handGeo = createContouredLimb(
         handCurve,
         (t, angle) => {
-          const base = t < 0.45 ? 0.032 + t * 0.015 : 0.038 * (1 - (t - 0.45) * 1.45);
-          // Flatten into palm profile
-          return Math.max(0.004, base * (0.65 + 0.35 * Math.abs(Math.cos(angle))));
+          const base = 0.034 - t * 0.006;
+          return Math.max(0.008, base * (0.72 + 0.28 * Math.abs(Math.cos(angle))));
         },
-        14,
-        16
+        10,
+        14
       );
       humanGroup.add(new THREE.Mesh(handGeo, bodyShaderMat));
+
+      const fingerOffsets = [
+        { dx: -0.022, len: 0.042, spread: -0.25 }, // Thumb
+        { dx: -0.011, len: 0.058, spread: -0.08 }, // Index
+        { dx: 0.0, len: 0.064, spread: 0.0 },      // Middle
+        { dx: 0.011, len: 0.056, spread: 0.07 },   // Ring
+        { dx: 0.021, len: 0.045, spread: 0.14 },   // Pinky
+      ];
+      fingerOffsets.forEach((f) => {
+        const fCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(side * (0.435 + f.dx * 0.6), -0.46, 0.092),
+          new THREE.Vector3(side * (0.44 + f.dx + f.spread * 0.04), -0.46 - f.len, 0.095),
+        ]);
+        const fGeo = createContouredLimb(
+          fCurve,
+          (t) => 0.0065 * (1 - t * 0.45),
+          6,
+          8
+        );
+        humanGroup.add(new THREE.Mesh(fGeo, bodyShaderMat));
+      });
     });
 
     // 4. Continuous Muscular Legs & Anatomical Feet
@@ -560,8 +586,9 @@ export default function ClinicalHuman3D({
     heartCluster.add(lvMesh);
 
     const raGeo = new THREE.SphereGeometry(0.044, 18, 16);
-    raGeo.position.set(-0.042, 0.032, 0.012);
-    heartCluster.add(new THREE.Mesh(raGeo, heartMat));
+    const raMesh = new THREE.Mesh(raGeo, heartMat);
+    raMesh.position.set(-0.042, 0.032, 0.012);
+    heartCluster.add(raMesh);
 
     const arteryMat = new THREE.MeshBasicMaterial({
       color: 0xf43f5e,
@@ -696,29 +723,72 @@ export default function ClinicalHuman3D({
     }
 
     // -------------------------------------------------------
-    // Precision Orbital Pedestal & Scan Ring
+    // Stacked Holographic Concentric Scan Rings & Vertical Light Beams
     // -------------------------------------------------------
     const pedestalGroup = new THREE.Group();
-    pedestalGroup.position.y = -1.43;
     scene.add(pedestalGroup);
 
-    const outerRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.76, 0.785, 64),
-      new THREE.MeshBasicMaterial({ color: 0x0f766e, transparent: true, opacity: 0.35, side: THREE.DoubleSide })
-    );
-    outerRing.rotation.x = -Math.PI / 2;
-    pedestalGroup.add(outerRing);
+    const ringHeights = [-1.42, -0.94, -0.42, 0.12, 0.64, 1.12];
+    const holoRings: THREE.Mesh[] = [];
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+    });
+    const flareMat = new THREE.MeshBasicMaterial({
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+    });
 
-    const innerRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.54, 0.555, 48),
-      new THREE.MeshBasicMaterial({ color: 0x059669, transparent: true, opacity: 0.25, side: THREE.DoubleSide })
-    );
-    innerRing.rotation.x = -Math.PI / 2;
-    pedestalGroup.add(innerRing);
+    ringHeights.forEach((ry, idx) => {
+      const rRadius = 0.76 + (idx === 0 || idx === ringHeights.length - 1 ? 0.03 : 0);
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(rRadius, 0.006, 10, 80),
+        ringMat
+      );
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = ry;
+      pedestalGroup.add(ring);
+      holoRings.push(ring);
 
+      // Luminous flare nodes along each ring
+      for (let f = 0; f < 3; f++) {
+        const angle = (idx * 1.1) + (f * Math.PI * 2) / 3;
+        const flare = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 8), flareMat);
+        flare.position.set(Math.cos(angle) * rRadius, ry, Math.sin(angle) * rRadius);
+        pedestalGroup.add(flare);
+      }
+    });
+
+    // Vertical holographic projection light pillars
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: 0x0ea5e9,
+      transparent: true,
+      opacity: 0.22,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const beamCount = 12;
+    for (let b = 0; b < beamCount; b++) {
+      const angle = (b / beamCount) * Math.PI * 2;
+      const beamRadius = 0.76;
+      const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, 2.85, 6), beamMat);
+      beam.position.set(Math.cos(angle) * beamRadius, -0.15, Math.sin(angle) * beamRadius);
+      pedestalGroup.add(beam);
+    }
+
+    // Subtle moving scan ring
     const scanRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.46, 0.004, 8, 64),
-      new THREE.MeshBasicMaterial({ color: 0x14b8a6, transparent: true, opacity: 0.55 })
+      new THREE.TorusGeometry(0.48, 0.005, 8, 64),
+      new THREE.MeshBasicMaterial({
+        color: 0x7dd3fc,
+        transparent: true,
+        opacity: 0.55,
+        blending: THREE.AdditiveBlending,
+      })
     );
     scanRing.rotation.x = Math.PI / 2;
     humanGroup.add(scanRing);
@@ -906,17 +976,17 @@ export default function ClinicalHuman3D({
       {/* Main 3D Stage + Clinical Telemetry Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12">
         {/* 3D Canvas Viewport */}
-        <div className="lg:col-span-7 relative bg-[#FAF9F6] bg-grid-clinical min-h-[380px] sm:min-h-[420px] flex items-center justify-center border-b lg:border-b-0 lg:border-r border-[#E5E7EB]">
+        <div className="lg:col-span-7 relative bg-gradient-to-b from-[#040D1E] via-[#081A38] to-[#040E21] min-h-[380px] sm:min-h-[440px] flex items-center justify-center border-b lg:border-b-0 lg:border-r border-[#E5E7EB] overflow-hidden">
           {webglError ? (
-            <div className="p-6 text-center text-xs text-[#6B7280]">
+            <div className="p-6 text-center text-xs text-sky-200">
               WebGL 3D context unavailable in this browser environment.
             </div>
           ) : (
-            <div ref={mountRef} className="w-full h-[380px] sm:h-[420px]" />
+            <div ref={mountRef} className="w-full h-[380px] sm:h-[440px]" />
           )}
 
           {/* Subtle Top-Left Coordinate Pill */}
-          <div className="absolute top-3.5 left-3.5 pointer-events-none bg-white/90 backdrop-blur-xs border border-[#E5E7EB] rounded-lg px-2.5 py-1 text-[10px] font-mono text-[#6B7280]">
+          <div className="absolute top-3.5 left-3.5 pointer-events-none bg-[#07142B]/80 backdrop-blur-xs border border-sky-400/30 rounded-lg px-2.5 py-1 text-[10px] font-mono text-sky-200">
             MODE: {activeSystem.toUpperCase()} · 72 BPM
           </div>
 
