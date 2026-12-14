@@ -17,6 +17,21 @@ export interface Campaign {
   aiFraudProbability?: number;
   aiAuditReport?: string;
   lastAuditedAt?: string;
+  surgeryStatus?: "Scheduled" | "In Progress" | "Completed";
+  expenseBreakdown?: {
+    surgery: number;
+    medicines: number;
+    icu: number;
+  };
+}
+
+export interface HospitalNode {
+  id?: string;
+  name: string;
+  lat: number;
+  lng: number;
+  phone: string;
+  address: string;
 }
 
 export interface Donor {
@@ -139,7 +154,8 @@ export function calculateTriageMetrics(
     "Apollo Care Philanthropic Escrow",
     "PM National Relief Healthcare Reserve"
   ];
-  const recommendedCSR = csrFunds[Math.floor(Math.random() * csrFunds.length)];
+  const hashIndex = cleanDisease.split("").reduce((acc, ch) => acc + ch.charCodeAt(0), 0) % csrFunds.length;
+  const recommendedCSR = csrFunds[hashIndex];
 
   return {
     icdCode,

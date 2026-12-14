@@ -145,7 +145,7 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#FAF9F6] text-[#111827] grid grid-cols-1 lg:grid-cols-12">
+    <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] grid grid-cols-1 lg:grid-cols-12">
       {/* Left Institutional Panel */}
       <div className="lg:col-span-5 bg-[#0B1120] text-white p-8 sm:p-10 lg:p-12 flex flex-col justify-between border-b lg:border-b-0 lg:border-r border-slate-800">
         <div className="space-y-10">
@@ -212,16 +212,16 @@ export default function LoginPage() {
       </div>
 
       {/* Right Auth Form Panel */}
-      <div className="lg:col-span-7 flex flex-col justify-between p-6 sm:p-10 lg:p-12 bg-grid-clinical">
+      <div className="lg:col-span-7 flex flex-col justify-between p-6 sm:p-10 lg:p-12 bg-[#F8FAFC]">
         <div className="flex items-center justify-between max-w-md w-full mx-auto">
           <Link
             href="/"
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#6B7280] hover:text-[#111827] transition-colors"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#64748B] hover:text-[#0F172A] transition-colors"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Back to overview</span>
           </Link>
-          <span className="text-[11px] font-mono text-[#6B7280]">v3.0 Clinical</span>
+          <span className="text-[11px] font-mono text-[#64748B]">v3.0 Clinical</span>
         </div>
 
         <div className="w-full max-w-md mx-auto my-8">
@@ -239,7 +239,7 @@ export default function LoginPage() {
             </div>
 
             {/* Role Selector with layoutId */}
-            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#F3F1EC] border border-[#E5E7EB]">
+            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#F1F5F9] border border-[#E2E8F0]">
               {(['patient', 'doctor', 'admin'] as const).map((r) => {
                 const isSelected = role === r;
                 return (
@@ -253,14 +253,14 @@ export default function LoginPage() {
                       setSuccessMsg('');
                     }}
                     className={`relative py-2 px-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
-                      isSelected ? 'text-[#111827]' : 'text-[#6B7280] hover:text-[#111827] disabled:opacity-50'
+                      isSelected ? 'text-[#0F172A]' : 'text-[#64748B] hover:text-[#0F172A] disabled:opacity-50'
                     }`}
                   >
                     {isSelected && (
                       <motion.span
                         layoutId="loginRolePill"
                         transition={{ type: 'spring', stiffness: 380, damping: 30 }}
-                        className="absolute inset-0 bg-white rounded-lg shadow-2xs border border-[#E5E7EB]/80"
+                        className="absolute inset-0 bg-white rounded-lg shadow-2xs border border-[#E2E8F0]"
                       />
                     )}
                     <span className="relative z-10">{ROLE_META[r].short}</span>

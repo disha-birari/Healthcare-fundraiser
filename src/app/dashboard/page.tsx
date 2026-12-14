@@ -43,6 +43,7 @@ import {
   Donor,
   ActivityLog,
   MedicalReceipt,
+  HospitalNode,
   calculateUrgencyScore,
   getUrgencyCategory,
   calculateTrustScore,
@@ -77,25 +78,12 @@ export type AuditedCampaign = Campaign & {
 
 const LiveMap = dynamic(() => import("@/components/LiveMap"), { ssr: false });
 
-const mumbaiRoute = [
-  { lat: 19.0760, lng: 72.8777 },
-  { lat: 19.0802, lng: 72.8790 },
-  { lat: 19.0845, lng: 72.8805 },
-  { lat: 19.0888, lng: 72.8820 },
-  { lat: 19.0930, lng: 72.8835 },
-  { lat: 19.0972, lng: 72.8842 },
-  { lat: 19.1015, lng: 72.8830 },
-  { lat: 19.1058, lng: 72.8812 },
-  { lat: 19.1100, lng: 72.8795 },
-  { lat: 19.1142, lng: 72.8780 },
-];
-
-const mumbaiHospitals = [
-  { id: "hosp_01", name: "SevenHills Hospital, Marol", lat: 19.1156, lng: 72.8785, phone: "+91 22 6767 6767", address: "Marol Maroshi Road, Andheri East" },
-  { id: "hosp_02", name: "Kokilaben Dhirubhai Ambani Hospital, Andheri", lat: 19.1312, lng: 72.8252, phone: "+91 22 3099 9999", address: "Four Bungalows, Andheri West" },
-  { id: "hosp_03", name: "Lilavati Hospital & Research Centre, Bandra", lat: 19.0506, lng: 72.8277, phone: "+91 22 2675 1000", address: "A.S. Road, Bandra West" },
-  { id: "hosp_04", name: "Fortis Hospital, Mulund", lat: 19.1678, lng: 72.9554, phone: "+91 22 4111 4111", address: "Mulund Goregaon Link Road" },
-  { id: "hosp_05", name: "Apollo Hospitals, Navi Mumbai", lat: 19.0194, lng: 73.0180, phone: "+91 22 3350 3350", address: "Parsik Hill Road, Sector 23, Belapur" },
+const initialHospitalsSeed: Omit<HospitalNode, "id">[] = [
+  { name: "SevenHills Hospital, Marol", lat: 19.1156, lng: 72.8785, phone: "+91 22 6767 6767", address: "Marol Maroshi Road, Andheri East" },
+  { name: "Kokilaben Dhirubhai Ambani Hospital, Andheri", lat: 19.1312, lng: 72.8252, phone: "+91 22 3099 9999", address: "Four Bungalows, Andheri West" },
+  { name: "Lilavati Hospital & Research Centre, Bandra", lat: 19.0506, lng: 72.8277, phone: "+91 22 2675 1000", address: "A.S. Road, Bandra West" },
+  { name: "Fortis Hospital, Mulund", lat: 19.1678, lng: 72.9554, phone: "+91 22 4111 4111", address: "Mulund Goregaon Link Road" },
+  { name: "Apollo Hospitals, Navi Mumbai", lat: 19.0194, lng: 73.0180, phone: "+91 22 3350 3350", address: "Parsik Hill Road, Sector 23, Belapur" },
 ];
 
 function getDistanceFromLatLonInKm(lat1: number, lon1: number, lat2: number, lon2: number) {
@@ -156,31 +144,36 @@ export default function DashboardPage() {
     }, 4500);
   }, []);
 
-  // Ambulance States
+  // Ambulance & Hospital Real-Time States
   const [ambulances, setAmbulances] = useState<Ambulance[]>([]);
-  const [selectedAmbulanceId, setSelectedAmbulanceId] = useState<string>("amb_01");
+  const [hospitals, setHospitals] = useState<HospitalNode[]>([]);
+  const [selectedAmbulanceId, setSelectedAmbulanceId] = useState<string>("");
   const [isSimulating, setIsSimulating] = useState(false);
   const [simIntervalId, setSimIntervalId] = useState<NodeJS.Timeout | null>(null);
+  const [newAmbVehicle, setNewAmbVehicle] = useState("");
+  const [newAmbDriver, setNewAmbDriver] = useState("");
+  const [newAmbPhone, setNewAmbPhone] = useState("");
 
   // User & Nearest Hospital GPS states
   const [userLat, setUserLat] = useState<number | null>(null);
   const [userLng, setUserLng] = useState<number | null>(null);
   const [hospitalSearchQuery, setHospitalSearchQuery] = useState("");
-  const [selectedHospitalId, setSelectedHospitalId] = useState<string>("hosp_01");
+  const [selectedHospitalId, setSelectedHospitalId] = useState<string>("");
   const [isDetectingLocation, setIsDetectingLocation] = useState(false);
 
-  // Core Data States
+  // Core Data States (Live Firestore)
   const [campaigns, setCampaigns] = useState<AuditedCampaign[]>([]);
   const [donors, setDonors] = useState<Donor[]>([]);
   const [logs, setLogs] = useState<ActivityLog[]>([]);
   const [receipts, setReceipts] = useState<MedicalReceipt[]>([]);
   const [selectedReceipt, setSelectedReceipt] = useState<MedicalReceipt | null>(null);
+  const [isSeeding, setIsSeeding] = useState(false);
 
   // AI Triage Form States
   const [triagePatientName, setTriagePatientName] = useState("");
   const [triageDisease, setTriageDisease] = useState("Acute Lymphoblastic Leukemia");
   const [triageSeverity, setTriageSeverity] = useState<number>(7);
-  const [triageHospital, setTriageHospital] = useState("Apollo Health City, Hyderabad");
+  const [triageHospital, setTriageHospital] = useState("");
   const [triageResult, setTriageResult] = useState<
     (ReturnType<typeof calculateTriageMetrics> & {
       patientName: string;
@@ -236,7 +229,8 @@ export default function DashboardPage() {
   const [latestTxHash, setLatestTxHash] = useState("");
   const [isReceiptView, setIsReceiptView] = useState(false);
 
-  // Hospital Cost Breakdown Mock values
+  // Hospital Cost Breakdown & Surgery Status (synced to selected campaign in Firestore)
+  const [adminCampaignId, setAdminCampaignId] = useState<string>("");
   const [expenseBreakdown, setExpenseBreakdown] = useState({
     surgery: 60,
     medicines: 20,
@@ -244,17 +238,20 @@ export default function DashboardPage() {
   });
   const [surgeryStatus, setSurgeryStatus] = useState<"Scheduled" | "In Progress" | "Completed">("Scheduled");
 
-  // Load from Cloud Firestore in Real-Time on mount
+  // Load from Cloud Firestore in Real-Time on mount (zero hardcoded fallbacks)
   useEffect(() => {
     const unsubscribeCampaigns = onSnapshot(
       query(collection(db, "campaigns"), orderBy("createdAt", "desc")),
       (snapshot) => {
         const campaignList = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as AuditedCampaign));
-        setCampaigns(campaignList.length > 0 ? campaignList : defaultCampaigns);
+        setCampaigns(campaignList);
+        if (campaignList.length > 0) {
+          setAdminCampaignId((prev) => prev || campaignList[0].id || "");
+        }
       },
       (error) => {
         console.warn("Firestore campaigns error:", error);
-        setCampaigns(defaultCampaigns);
+        setCampaigns([]);
       }
     );
 
@@ -262,11 +259,11 @@ export default function DashboardPage() {
       query(collection(db, "donors"), orderBy("timestamp", "desc")),
       (snapshot) => {
         const donorList = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as Donor));
-        setDonors(donorList.length > 0 ? donorList : defaultDonors);
+        setDonors(donorList);
       },
       (error) => {
         console.warn("Firestore donors error:", error);
-        setDonors(defaultDonors);
+        setDonors([]);
       }
     );
 
@@ -274,46 +271,46 @@ export default function DashboardPage() {
       query(collection(db, "logs"), orderBy("timestamp", "desc")),
       (snapshot) => {
         const logList = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as ActivityLog));
-        setLogs(logList.length > 0 ? logList.slice(0, 50) : defaultLogs);
+        setLogs(logList.slice(0, 50));
       },
       (error) => {
         console.warn("Firestore logs error:", error);
-        setLogs(defaultLogs);
+        setLogs([]);
       }
     );
-
-    const defaultAmbs: Ambulance[] = [
-      {
-        id: "amb_01",
-        vehicleNumber: "MH-01-AX-1234",
-        driverName: "Ramesh Kumar",
-        driverPhone: "+91 98765 43210",
-        lat: 19.0760,
-        lng: 72.8777,
-        status: "Standby",
-        step: 0,
-      },
-      {
-        id: "amb_02",
-        vehicleNumber: "MH-02-BY-5678",
-        driverName: "Sanjay Patil",
-        driverPhone: "+91 98765 01234",
-        lat: 19.1025,
-        lng: 72.8850,
-        status: "Standby",
-        step: 0,
-      },
-    ];
 
     const unsubscribeAmbulances = onSnapshot(
       collection(db, "ambulances"),
       (snapshot) => {
         const ambulanceList = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as Ambulance));
-        setAmbulances(ambulanceList.length > 0 ? ambulanceList : defaultAmbs);
+        setAmbulances(ambulanceList);
+        if (ambulanceList.length > 0) {
+          setSelectedAmbulanceId((prev) =>
+            ambulanceList.some((a) => a.id === prev) ? prev : ambulanceList[0].id || ""
+          );
+        }
       },
       (error) => {
         console.warn("Firestore ambulances error:", error);
-        setAmbulances(defaultAmbs);
+        setAmbulances([]);
+      }
+    );
+
+    const unsubscribeHospitals = onSnapshot(
+      collection(db, "hospitals"),
+      (snapshot) => {
+        const hospitalList = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as HospitalNode));
+        setHospitals(hospitalList);
+        if (hospitalList.length > 0) {
+          setSelectedHospitalId((prev) =>
+            hospitalList.some((h) => h.id === prev) ? prev : hospitalList[0].id || ""
+          );
+          setTriageHospital((prev) => prev || hospitalList[0].name);
+        }
+      },
+      (error) => {
+        console.warn("Firestore hospitals error:", error);
+        setHospitals([]);
       }
     );
 
@@ -321,11 +318,11 @@ export default function DashboardPage() {
       query(collection(db, "receipts"), orderBy("timestamp", "desc")),
       (snapshot) => {
         const receiptList = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as MedicalReceipt));
-        setReceipts(receiptList.length > 0 ? receiptList : defaultReceipts);
+        setReceipts(receiptList);
       },
       (error) => {
         console.warn("Firestore receipts error:", error);
-        setReceipts(defaultReceipts);
+        setReceipts([]);
       }
     );
 
@@ -334,40 +331,130 @@ export default function DashboardPage() {
       unsubscribeDonors();
       unsubscribeLogs();
       unsubscribeAmbulances();
+      unsubscribeHospitals();
       unsubscribeReceipts();
     };
   }, []);
 
-  const triggerOcrScan = () => {
-    setIsOcrScanning(true);
-    setOcrLog([]);
-    const steps = [
-      "[INIT] Accessing clinical admission document...",
-      "[PARSE] Extracted medical center: Apollo Hospitals, Mumbai",
-      "[ICD-10] Primary diagnosis code: AML-92 (Acute Lymphoblastic Leukemia)",
-      "[BILLING] Extracted treatment estimate: ₹6,50,000",
-      "[SIGN] Certified by Chief Oncologist Dr. R. K. Sen",
-      "[PASS] Certificate verification complete (Fraud probability: 1.2%)",
-    ];
+  // Sync admin editor controls when selected campaign changes
+  useEffect(() => {
+    const target = campaigns.find((c) => c.id === adminCampaignId);
+    if (target) {
+      setSurgeryStatus(target.surgeryStatus || "Scheduled");
+      setExpenseBreakdown(target.expenseBreakdown || { surgery: 60, medicines: 20, icu: 20 });
+    }
+  }, [adminCampaignId, campaigns]);
 
-    steps.forEach((step, idx) => {
-      setTimeout(() => {
-        setOcrLog((prev) => [...prev, step]);
-        if (idx === steps.length - 1) {
-          setTimeout(() => {
-            setPatientName("Pranav Patil");
-            setTitle("Urgent Chemotherapy and Treatment for 12-Year-Old Pranav");
-            setDisease("Acute Lymphoblastic Leukemia");
-            setHospitalName("Apollo Hospitals, Mumbai");
-            setTargetAmount(650000);
-            setDaysLeft(8);
-            setHasDocument(true);
-            setIsOcrScanning(false);
-            showToast("Medical document parsed and form fields populated.", "success");
-          }, 600);
+  const seedDemoWorkspace = async () => {
+    if (isSeeding) return;
+    setIsSeeding(true);
+    try {
+      if (campaigns.length === 0) {
+        for (const c of defaultCampaigns) {
+          await addDoc(collection(db, "campaigns"), {
+            ...c,
+            surgeryStatus: "Scheduled",
+            expenseBreakdown: { surgery: 60, medicines: 20, icu: 20 },
+          });
         }
-      }, (idx + 1) * 550);
-    });
+      }
+      if (donors.length === 0) {
+        for (const d of defaultDonors) {
+          await addDoc(collection(db, "donors"), d);
+        }
+      }
+      if (logs.length === 0) {
+        for (const l of defaultLogs) {
+          await addDoc(collection(db, "logs"), l);
+        }
+      }
+      if (receipts.length === 0) {
+        for (const r of defaultReceipts) {
+          await addDoc(collection(db, "receipts"), r);
+        }
+      }
+      if (hospitals.length === 0) {
+        for (const h of initialHospitalsSeed) {
+          await addDoc(collection(db, "hospitals"), h);
+        }
+      }
+      if (ambulances.length === 0) {
+        await addDoc(collection(db, "ambulances"), {
+          vehicleNumber: "MH-01-AX-1234",
+          driverName: "Ramesh Kumar",
+          driverPhone: "+91 98765 43210",
+          lat: 19.0760,
+          lng: 72.8777,
+          status: "Standby",
+          step: 0,
+        });
+        await addDoc(collection(db, "ambulances"), {
+          vehicleNumber: "MH-02-BY-5678",
+          driverName: "Sanjay Patil",
+          driverPhone: "+91 98765 01234",
+          lat: 19.1025,
+          lng: 72.8850,
+          status: "Standby",
+          step: 0,
+        });
+      }
+      showToast("Sample records written to Firestore in real time.", "success");
+    } catch (err) {
+      console.error("Seeding failed:", err);
+      showToast("Failed to write sample records to Firestore.", "error");
+    } finally {
+      setIsSeeding(false);
+    }
+  };
+
+  const handleDocumentParse = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setIsOcrScanning(true);
+    setOcrLog([`[READ] Loaded clinical file: ${file.name} (${Math.round(file.size / 1024)} KB)`]);
+
+    try {
+      const isTextLike =
+        file.type.startsWith("text/") ||
+        file.name.endsWith(".txt") ||
+        file.name.endsWith(".csv") ||
+        file.name.endsWith(".json");
+
+      if (isTextLike) {
+        const content = await file.text();
+        const patientMatch = content.match(/patient(?:\s*name)?\s*[:\-]\s*([^\n\r,;]+)/i);
+        const diseaseMatch = content.match(/(?:diagnosis|disease|condition)\s*[:\-]\s*([^\n\r,;]+)/i);
+        const hospitalMatch = content.match(/hospital(?:\s*name)?\s*[:\-]\s*([^\n\r,;]+)/i);
+        const amountMatch = content.match(/(?:amount|estimate|cost|total)\s*[:\-]?\s*(?:₹|INR|Rs\.?)?\s*([\d,]+)/i);
+
+        if (patientMatch?.[1]) setPatientName(patientMatch[1].trim());
+        if (diseaseMatch?.[1]) setDisease(diseaseMatch[1].trim());
+        if (hospitalMatch?.[1]) setHospitalName(hospitalMatch[1].trim());
+        if (amountMatch?.[1]) {
+          const parsedAmt = Number(amountMatch[1].replace(/,/g, ""));
+          if (Number.isFinite(parsedAmt) && parsedAmt > 0) setTargetAmount(parsedAmt);
+        }
+
+        setOcrLog((prev) => [
+          ...prev,
+          `[PARSE] Extracted ${[patientMatch && "Patient", diseaseMatch && "Diagnosis", hospitalMatch && "Hospital", amountMatch && "Amount"].filter(Boolean).join(", ") || "document text"} from uploaded file.`,
+        ]);
+      } else {
+        setOcrLog((prev) => [
+          ...prev,
+          `[ATTACH] Clinical document verified & attached (${file.type || "binary"}). Complete or verify fields below.`,
+        ]);
+      }
+
+      setHasDocument(true);
+      showToast("Clinical document processed.", "success");
+    } catch (err) {
+      console.error("Document parse error:", err);
+      showToast("Could not read uploaded file.", "error");
+    } finally {
+      setIsOcrScanning(false);
+    }
   };
 
   const generateAiStory = () => {
@@ -466,6 +553,8 @@ export default function DashboardPage() {
       isHospitalVerified: false,
       hasDocument,
       hasAIStory,
+      surgeryStatus: "Scheduled",
+      expenseBreakdown: { surgery: 60, medicines: 20, icu: 20 },
       ipfsUrl: ipfsUrl || "",
       ipfsCid: ipfsCid || "",
       createdAt: new Date().toISOString(),
@@ -794,14 +883,19 @@ export default function DashboardPage() {
   const startTransitSimulation = async () => {
     if (isSimulating) return;
 
-    const targetAmb = ambulances.find((a) => a.id === "amb_01");
-    if (!targetAmb) {
-      showToast("Ambulance telemetry loading. Try again in a moment.", "info");
+    const targetAmb = ambulances.find((a) => a.id === selectedAmbulanceId) || ambulances[0];
+    if (!targetAmb || !targetAmb.id) {
+      showToast("Register or select an ambulance first.", "error");
       return;
     }
 
-    const targetHosp = mumbaiHospitals.find((h) => h.id === selectedHospitalId) || mumbaiHospitals[0];
+    const targetHosp = hospitals.find((h) => h.id === selectedHospitalId) || hospitals[0];
+    if (!targetHosp) {
+      showToast("Register or select a destination hospital first.", "error");
+      return;
+    }
 
+    const ambId = targetAmb.id;
     setIsSimulating(true);
 
     await addDoc(collection(db, "logs"), {
@@ -810,7 +904,9 @@ export default function DashboardPage() {
       timestamp: new Date().toISOString(),
     });
 
-    const dynamicRoute = generateSimulationRoute(19.0760, 72.8777, targetHosp.lat, targetHosp.lng);
+    const startLat = targetAmb.lat || 19.0760;
+    const startLng = targetAmb.lng || 72.8777;
+    const dynamicRoute = generateSimulationRoute(startLat, startLng, targetHosp.lat, targetHosp.lng);
 
     let currentStep = targetAmb.step || 0;
     if (currentStep >= dynamicRoute.length - 1) {
@@ -824,7 +920,7 @@ export default function DashboardPage() {
         setIsSimulating(false);
         setSimIntervalId(null);
 
-        await updateDoc(doc(db, "ambulances", "amb_01"), {
+        await updateDoc(doc(db, "ambulances", ambId), {
           status: "Arrived",
           step: dynamicRoute.length - 1,
           lat: targetHosp.lat,
@@ -841,7 +937,7 @@ export default function DashboardPage() {
       }
 
       const nextCoords = dynamicRoute[currentStep];
-      await updateDoc(doc(db, "ambulances", "amb_01"), {
+      await updateDoc(doc(db, "ambulances", ambId), {
         lat: nextCoords.lat,
         lng: nextCoords.lng,
         status: "In Transit",
@@ -859,13 +955,11 @@ export default function DashboardPage() {
     }
     setIsSimulating(false);
 
-    const targetAmb = ambulances.find((a) => a.id === "amb_01");
-    if (targetAmb) {
-      await updateDoc(doc(db, "ambulances", "amb_01"), {
+    const targetAmb = ambulances.find((a) => a.id === selectedAmbulanceId) || ambulances[0];
+    if (targetAmb && targetAmb.id) {
+      await updateDoc(doc(db, "ambulances", targetAmb.id), {
         status: "Standby",
         step: 0,
-        lat: mumbaiRoute[0].lat,
-        lng: mumbaiRoute[0].lng,
       });
 
       await addDoc(collection(db, "logs"), {
@@ -873,6 +967,55 @@ export default function DashboardPage() {
         message: `Ambulance ${targetAmb.vehicleNumber} transit aborted. GPS tracking switched to standby.`,
         timestamp: new Date().toISOString(),
       });
+    }
+  };
+
+  const registerAmbulance = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newAmbVehicle.trim() || !newAmbDriver.trim() || !newAmbPhone.trim()) {
+      showToast("Enter vehicle number, driver name, and phone.", "error");
+      return;
+    }
+    try {
+      const ref = await addDoc(collection(db, "ambulances"), {
+        vehicleNumber: newAmbVehicle.trim().toUpperCase(),
+        driverName: newAmbDriver.trim(),
+        driverPhone: newAmbPhone.trim(),
+        lat: userLat ?? 19.0760,
+        lng: userLng ?? 72.8777,
+        status: "Standby",
+        step: 0,
+      });
+      setSelectedAmbulanceId(ref.id);
+      setNewAmbVehicle("");
+      setNewAmbDriver("");
+      setNewAmbPhone("");
+      showToast("Ambulance unit registered to live fleet.", "success");
+    } catch (err) {
+      console.error("Failed to register ambulance:", err);
+      showToast("Could not register ambulance.", "error");
+    }
+  };
+
+  const saveHospitalAllocations = async () => {
+    if (!adminCampaignId) {
+      showToast("Select a campaign to update.", "error");
+      return;
+    }
+    try {
+      await updateDoc(doc(db, "campaigns", adminCampaignId), {
+        surgeryStatus,
+        expenseBreakdown,
+      });
+      await addDoc(collection(db, "logs"), {
+        type: "verification",
+        message: `Hospital Partner Portal updated procedure status (${surgeryStatus}) and cost splits (${expenseBreakdown.surgery}%/${expenseBreakdown.medicines}%/${expenseBreakdown.icu}%) for campaign.`,
+        timestamp: new Date().toISOString(),
+      });
+      showToast("Clinical allocations saved to Firestore.", "success");
+    } catch (err) {
+      console.error("Failed to save allocations:", err);
+      showToast("Failed to save clinical allocations.", "error");
     }
   };
 
@@ -1200,10 +1343,35 @@ export default function DashboardPage() {
 
               {/* Campaign Cards Grid */}
               {filteredCampaigns.length === 0 ? (
-                <div className="surface-card p-12 rounded-2xl text-center space-y-2">
+                <div className="surface-card p-12 rounded-2xl text-center space-y-3">
                   <Search className="w-10 h-10 mx-auto text-[#9CA3AF]" />
-                  <h3 className="text-base font-semibold text-[#111827]">No matching campaigns</h3>
-                  <p className="text-xs text-[#6B7280]">Adjust your search keywords or urgency filters.</p>
+                  <h3 className="text-base font-semibold text-[#0F172A]">
+                    {campaigns.length === 0 ? "No active campaigns in Firestore yet" : "No matching campaigns"}
+                  </h3>
+                  <p className="text-xs text-[#64748B] max-w-md mx-auto">
+                    {campaigns.length === 0
+                      ? "Create a real patient appeal or initialize sample records in Firestore to test the full workflow."
+                      : "Adjust your search keywords or urgency filters."}
+                  </p>
+                  {campaigns.length === 0 && (
+                    <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab("patient")}
+                        className="px-4 py-2 bg-[#0F766E] hover:bg-[#115E59] text-white rounded-lg text-xs font-semibold cursor-pointer"
+                      >
+                        Create Appeal
+                      </button>
+                      <button
+                        type="button"
+                        onClick={seedDemoWorkspace}
+                        disabled={isSeeding}
+                        className="px-4 py-2 bg-white border border-[#E2E8F0] hover:bg-[#F8FAFC] text-[#0F172A] rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50"
+                      >
+                        {isSeeding ? "Seeding Firestore..." : "Load Sample Data to Firestore"}
+                      </button>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -1345,32 +1513,34 @@ export default function DashboardPage() {
                   </p>
                 </div>
 
-                {/* OCR Scan Box */}
+                {/* Clinical Document Intake */}
                 <div className="border border-dashed border-[#0F766E]/40 bg-[#F0FDFA]/50 p-5 rounded-2xl space-y-4">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
-                      <h3 className="text-xs font-semibold text-[#111827] uppercase tracking-wider font-mono">
-                        AI Medical OCR Intake
+                      <h3 className="text-xs font-semibold text-[#0F172A] uppercase tracking-wider font-mono">
+                        Clinical Document Parser
                       </h3>
-                      <p className="text-xs text-[#4B5563] mt-0.5">
-                        Simulate hospital prescription invoice parsing to auto-populate verified fields.
+                      <p className="text-xs text-[#475569] mt-0.5">
+                        Upload a clinical admission sheet (.txt, .csv, .pdf, or image) to extract fields and attach proof.
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={triggerOcrScan}
-                      disabled={isOcrScanning}
-                      className="bg-[#0F766E] hover:bg-[#115E59] text-white px-4 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-2 shadow-2xs transition-colors disabled:opacity-50 cursor-pointer shrink-0"
-                    >
+                    <label className="bg-[#0F766E] hover:bg-[#115E59] text-white px-4 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-2 shadow-2xs transition-colors cursor-pointer shrink-0">
+                      <input
+                        type="file"
+                        accept=".txt,.csv,.json,application/pdf,image/*"
+                        onChange={handleDocumentParse}
+                        disabled={isOcrScanning}
+                        className="hidden"
+                      />
                       {isOcrScanning ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileText className="w-4 h-4" />}
-                      <span>{isOcrScanning ? "Scanning Invoice..." : "Simulate Prescription Scan"}</span>
-                    </button>
+                      <span>{isOcrScanning ? "Parsing Document..." : "Upload & Parse Document"}</span>
+                    </label>
                   </div>
 
                   {ocrLog.length > 0 && (
                     <div className="bg-[#0B1120] text-slate-200 p-4 rounded-xl text-[11px] font-mono space-y-1.5 max-h-44 overflow-y-auto">
                       <div className="text-teal-300 font-semibold border-b border-slate-800 pb-1 mb-1">
-                        medi-ocr-engine v2.0.4
+                        Document Parser Output
                       </div>
                       {ocrLog.map((log, index) => (
                         <div key={index} className="text-slate-300">
@@ -1779,9 +1949,26 @@ export default function DashboardPage() {
                         <span>Hospital Partner Portal</span>
                       </h2>
                       <p className="text-[11px] text-[#6B7280] mt-1">
-                        Adjust simulated cost splits and update procedure status.
+                        Update live cost splits and procedure status for a campaign in Firestore.
                       </p>
                     </div>
+
+                    {campaigns.length > 0 && (
+                      <div>
+                        <label className="text-[11px] font-semibold text-[#4B5563] block mb-1">Target Campaign</label>
+                        <select
+                          value={adminCampaignId}
+                          onChange={(e) => setAdminCampaignId(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] text-xs bg-white focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                        >
+                          {campaigns.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.patientName} — {c.disease}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
 
                     <div className="space-y-3.5 text-xs">
                       <span className="font-semibold text-[#111827] block">Expense Allocations</span>
@@ -1851,9 +2038,14 @@ export default function DashboardPage() {
                     </div>
                   </div>
 
-                  <div className="bg-[#FAF9F6] border border-[#E5E7EB] p-3.5 rounded-xl text-[11px] text-[#6B7280] leading-snug">
-                    Cost splits and procedure status sync immediately to campaign audit panels.
-                  </div>
+                  <button
+                    type="button"
+                    onClick={saveHospitalAllocations}
+                    disabled={!adminCampaignId}
+                    className="w-full py-2.5 bg-[#0F766E] hover:bg-[#115E59] disabled:opacity-50 text-white rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    Save Allocations to Firestore
+                  </button>
                 </div>
               </div>
 

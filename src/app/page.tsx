@@ -10,8 +10,6 @@ import {
   Campaign,
   Donor,
   calculateTrustScore,
-  defaultCampaigns,
-  defaultDonors,
 } from '@/lib/db';
 import {
   ArrowRight,
@@ -40,14 +38,6 @@ const ClinicalHuman3D = dynamic(() => import('@/components/ClinicalHuman3D'), {
 
 const easeOutExpo = [0.22, 1, 0.36, 1] as const;
 
-const PARTNER_HOSPITALS = [
-  'Apollo Hospitals',
-  'Fortis Healthcare',
-  'Lilavati Hospital',
-  'Kokilaben Ambani',
-  'SevenHills Marol',
-];
-
 const ESCROW_STAGES = [
   {
     index: '01',
@@ -67,8 +57,9 @@ const ESCROW_STAGES = [
 ];
 
 export default function MediTrustLanding() {
-  const [campaigns, setCampaigns] = useState<Campaign[]>(defaultCampaigns);
-  const [donors, setDonors] = useState<Donor[]>(defaultDonors);
+  const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  const [donors, setDonors] = useState<Donor[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   useEffect(() => {
@@ -77,9 +68,12 @@ export default function MediTrustLanding() {
       (snap) => {
         const list: Campaign[] = [];
         snap.forEach((d) => list.push({ id: d.id, ...(d.data() as Omit<Campaign, 'id'>) }));
-        if (list.length > 0) setCampaigns(list);
+        setCampaigns(list);
+        setIsLoading(false);
       },
-      () => {}
+      () => {
+        setIsLoading(false);
+      }
     );
 
     const unsubDonors = onSnapshot(
@@ -87,7 +81,7 @@ export default function MediTrustLanding() {
       (snap) => {
         const list: Donor[] = [];
         snap.forEach((d) => list.push({ id: d.id, ...(d.data() as Omit<Donor, 'id'>) }));
-        if (list.length > 0) setDonors(list);
+        setDonors(list);
       },
       () => {}
     );
@@ -97,6 +91,10 @@ export default function MediTrustLanding() {
       unsubDonors();
     };
   }, []);
+
+  const partnerHospitals = Array.from(
+    new Set(campaigns.map((c) => c.hospitalName).filter(Boolean))
+  );
 
   const totalRaised = campaigns.reduce((acc, c) => acc + (c.raisedAmount || 0), 0);
   const totalTarget = campaigns.reduce((acc, c) => acc + (c.targetAmount || 0), 0);
@@ -269,21 +267,23 @@ export default function MediTrustLanding() {
         </section>
 
         {/* Hospital Network Bar */}
-        <section className="border-b border-[#E2E8F0] bg-[#F8FAFC]">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 flex flex-col md:flex-row items-center justify-between gap-4">
-            <span className="text-[11px] font-mono uppercase tracking-widest text-[#64748B]">
-              Connected Hospital Billing Nodes
-            </span>
-            <div className="flex flex-wrap items-center justify-center gap-x-8 gap-y-2">
-              {PARTNER_HOSPITALS.map((hospital) => (
-                <span key={hospital} className="inline-flex items-center gap-1.5 text-xs font-medium text-[#334155]">
-                  <Building2 className="w-3.5 h-3.5 text-[#0F766E]" />
-                  {hospital}
-                </span>
-              ))}
+        {partnerHospitals.length > 0 && (
+          <section className="border-b border-[#E2E8F0] bg-[#F8FAFC]">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 flex flex-col md:flex-row items-center justify-between gap-4">
+              <span className="text-[11px] font-mono uppercase tracking-widest text-[#64748B]">
+                Active Hospital Billing Nodes
+              </span>
+              <div className="flex flex-wrap items-center justify-center gap-x-8 gap-y-2">
+                {partnerHospitals.slice(0, 5).map((hospital) => (
+                  <span key={hospital} className="inline-flex items-center gap-1.5 text-xs font-medium text-[#334155]">
+                    <Building2 className="w-3.5 h-3.5 text-[#0F766E]" />
+                    {hospital}
+                  </span>
+                ))}
+              </div>
             </div>
-          </div>
-        </section>
+          </section>
+        )}
 
         {/* Active Cases Showcase */}
         <section id="cases" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-20 border-b border-[#E2E8F0]">
@@ -305,6 +305,29 @@ export default function MediTrustLanding() {
             </Link>
           </div>
 
+          {isLoading ? (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="surface-card rounded-xl p-6 h-64 animate-pulse bg-[#F8FAFC]" />
+              ))}
+            </div>
+          ) : showcaseCases.length === 0 ? (
+            <div className="surface-card rounded-xl p-10 text-center space-y-3">
+              <h3 className="text-base font-semibold text-[#0F172A]">No active patient appeals in registry yet</h3>
+              <p className="text-xs text-[#64748B] max-w-md mx-auto">
+                Submit a new medical fundraising appeal or initialize your hospital network from the Clinical Console.
+              </p>
+              <div className="pt-2">
+                <Link
+                  href="/dashboard"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#0F766E] hover:bg-[#115E59] text-white text-xs font-semibold transition-colors"
+                >
+                  <span>Open Clinical Console</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              </div>
+            </div>
+          ) : (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             {showcaseCases.map((c, idx) => {
               const pct = Math.min(100, Math.round((c.raisedAmount / c.targetAmount) * 100));
@@ -363,6 +386,7 @@ export default function MediTrustLanding() {
               );
             })}
           </div>
+          )}
         </section>
 
         {/* How It Works — Editorial Top-Ruled Layout (No Generic Icon Boxes) */}
