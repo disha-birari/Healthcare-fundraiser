@@ -1476,17 +1476,17 @@ export default function DashboardPage() {
               </div>
 
               {/* AI Core Analytics Sidebar */}
-              <div className="bg-[#0B1120] text-white p-6 rounded-2xl shadow-lg flex flex-col justify-between space-y-6">
+              <div className="surface-card p-6 rounded-2xl flex flex-col justify-between space-y-6">
                 <div className="space-y-6">
-                  <div className="flex items-center gap-2 border-b border-slate-800 pb-3.5">
-                    <Sparkles className="w-4 h-4 text-teal-400" />
-                    <h3 className="text-xs font-mono font-semibold uppercase tracking-wider text-teal-300">
+                  <div className="flex items-center gap-2 border-b border-[#E5E7EB] pb-3.5">
+                    <Sparkles className="w-4 h-4 text-[#0F766E]" />
+                    <h3 className="text-xs font-mono font-semibold uppercase tracking-wider text-[#0F766E]">
                       Medi-AI Core Analytics
                     </h3>
                   </div>
 
                   <div>
-                    <span className="text-[10px] font-mono text-slate-400 uppercase tracking-widest">
+                    <span className="text-[10px] font-mono text-[#6B7280] uppercase tracking-widest">
                       Predictive Urgency Level
                     </span>
                     {(() => {
@@ -1550,31 +1550,31 @@ export default function DashboardPage() {
                       const trust = calculateTrustScore(mockCampaign);
 
                       return (
-                        <div className="mt-2.5 bg-slate-900 border border-slate-800 p-4 rounded-xl space-y-2.5">
+                        <div className="mt-2.5 bg-[#FAF9F6] border border-[#E5E7EB] p-4 rounded-xl space-y-2.5">
                           <div className="flex items-center justify-between text-xs tabular-nums">
-                            <span className="font-semibold text-teal-300">Total Trust Score</span>
-                            <span className="font-bold text-white">{trust}%</span>
+                            <span className="font-semibold text-[#0F766E]">Total Trust Score</span>
+                            <span className="font-bold text-[#111827]">{trust}%</span>
                           </div>
-                          <div className="text-[11px] text-slate-400 space-y-1.5 pt-2 border-t border-slate-800">
+                          <div className="text-[11px] text-[#6B7280] space-y-1.5 pt-2 border-t border-[#E5E7EB]">
                             <div className="flex justify-between">
                               <span>Base Score</span>
-                              <span className="text-slate-200">50%</span>
+                              <span className="text-[#111827] font-medium">50%</span>
                             </div>
                             <div className="flex justify-between">
                               <span>Hospital Verification</span>
-                              <span className={mockCampaign.isHospitalVerified ? "text-emerald-400 font-semibold" : "text-slate-500"}>
+                              <span className={mockCampaign.isHospitalVerified ? "text-[#059669] font-semibold" : "text-[#9CA3AF]"}>
                                 +20%
                               </span>
                             </div>
                             <div className="flex justify-between">
                               <span>OCR Document Attach</span>
-                              <span className={mockCampaign.hasDocument ? "text-emerald-400 font-semibold" : "text-slate-500"}>
+                              <span className={mockCampaign.hasDocument ? "text-[#059669] font-semibold" : "text-[#9CA3AF]"}>
                                 +15%
                               </span>
                             </div>
                             <div className="flex justify-between">
                               <span>AI Case Summary</span>
-                              <span className={mockCampaign.hasAIStory ? "text-emerald-400 font-semibold" : "text-slate-500"}>
+                              <span className={mockCampaign.hasAIStory ? "text-[#059669] font-semibold" : "text-[#9CA3AF]"}>
                                 +15%
                               </span>
                             </div>
@@ -1585,7 +1585,7 @@ export default function DashboardPage() {
                   </div>
 
                   <div>
-                    <span className="text-[10px] font-mono text-slate-400 uppercase tracking-widest block mb-2">
+                    <span className="text-[10px] font-mono text-[#6B7280] uppercase tracking-widest block mb-2">
                       Funding Probability
                     </span>
                     {(() => {
@@ -1605,7 +1605,7 @@ export default function DashboardPage() {
                         createdAt: new Date().toISOString(),
                       };
                       return (
-                        <p className="text-xs text-slate-300 leading-relaxed bg-slate-900 border border-slate-800 p-3.5 rounded-xl">
+                        <p className="text-xs text-[#374151] leading-relaxed bg-[#FAF9F6] border border-[#E5E7EB] p-3.5 rounded-xl">
                           {getPredictiveIndicator(mockCampaign)}
                         </p>
                       );
@@ -1613,7 +1613,7 @@ export default function DashboardPage() {
                   </div>
                 </div>
 
-                <div className="border-t border-slate-800 pt-4 text-[11px] text-slate-400 leading-relaxed">
+                <div className="border-t border-[#E5E7EB] pt-4 text-[11px] text-[#6B7280] leading-relaxed">
                   Tip: Run the simulated OCR intake or upload a clinical document to unlock the +15% Trust Score bonus.
                 </div>
               </div>
@@ -1917,21 +1917,21 @@ export default function DashboardPage() {
               transition={{ duration: 0.2 }}
               className="space-y-6"
             >
-              <div className="bg-[#0B1120] text-white p-6 rounded-2xl border border-slate-800 shadow-lg flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+              <div className="surface-card p-6 rounded-2xl flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
                 <div className="space-y-1">
-                  <h3 className="text-base font-semibold flex items-center gap-2 text-teal-300">
-                    <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                  <h3 className="text-base font-semibold flex items-center gap-2 text-[#111827]">
+                    <span className="w-2 h-2 rounded-full bg-[#059669]" />
                     <span>GPS Ambulance Telemetry &amp; Hospital Routing</span>
                   </h3>
-                  <p className="text-xs text-slate-400 max-w-2xl leading-relaxed">
+                  <p className="text-xs text-[#6B7280] max-w-2xl leading-relaxed">
                     Computes spherical distances using the Haversine algorithm to locate your nearest partner hospital and dispatch live clinical transit.
                   </p>
                 </div>
 
                 <div className="shrink-0">
                   {userLat && userLng ? (
-                    <div className="bg-slate-900 border border-slate-700 px-4 py-2.5 rounded-xl text-xs font-mono flex items-center gap-2">
-                      <MapPin className="w-3.5 h-3.5 text-teal-400" />
+                    <div className="bg-[#FAF9F6] border border-[#E5E7EB] px-4 py-2.5 rounded-xl text-xs font-mono text-[#111827] flex items-center gap-2">
+                      <MapPin className="w-3.5 h-3.5 text-[#0F766E]" />
                       <span>
                         {userLat.toFixed(4)}°N, {userLng.toFixed(4)}°E
                       </span>
@@ -1967,7 +1967,7 @@ export default function DashboardPage() {
                             onClick={() => amb.id && setSelectedAmbulanceId(amb.id)}
                             className={`w-full text-left p-4 rounded-xl border transition-colors flex flex-col space-y-2.5 cursor-pointer ${
                               isSelected
-                                ? "bg-[#0B1120] text-white border-[#0B1120]"
+                                ? "bg-[#F0FDFA] text-[#111827] border-[#0F766E] ring-1 ring-[#0F766E]/20"
                                 : "bg-[#FAF9F6] hover:bg-[#F3F1EC] text-[#111827] border-[#E5E7EB]"
                             }`}
                           >
@@ -1976,9 +1976,9 @@ export default function DashboardPage() {
                               <span
                                 className={`text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full border ${
                                   amb.status === "In Transit"
-                                    ? "bg-teal-500/15 text-teal-300 border-teal-500/30"
+                                    ? "bg-[#F0FDFA] text-[#0F766E] border-[#99F6E4]"
                                     : amb.status === "Arrived"
-                                    ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                                    ? "bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]"
                                     : "bg-amber-50 text-amber-700 border-amber-200"
                                 }`}
                               >
@@ -1987,10 +1987,10 @@ export default function DashboardPage() {
                             </div>
 
                             <div className="text-xs">
-                              <div className={isSelected ? "text-slate-300" : "text-[#4B5563]"}>
-                                Driver: <span className="font-semibold">{amb.driverName}</span>
+                              <div className="text-[#4B5563]">
+                                Driver: <span className="font-semibold text-[#111827]">{amb.driverName}</span>
                               </div>
-                              <div className={`mt-0.5 font-mono text-[11px] ${isSelected ? "text-teal-300" : "text-[#6B7280]"}`}>
+                              <div className={`mt-0.5 font-mono text-[11px] ${isSelected ? "text-[#0F766E]" : "text-[#6B7280]"}`}>
                                 {amb.lat.toFixed(4)}, {amb.lng.toFixed(4)}
                               </div>
                             </div>
@@ -2000,7 +2000,7 @@ export default function DashboardPage() {
                               onClick={(e) => e.stopPropagation()}
                               className={`w-full py-1.5 rounded-lg text-[11px] font-semibold text-center border inline-flex items-center justify-center gap-1.5 transition-colors ${
                                 isSelected
-                                  ? "bg-slate-900 border-slate-700 text-teal-300 hover:bg-slate-800"
+                                  ? "bg-[#0F766E] border-[#0F766E] text-white hover:bg-[#0D625B]"
                                   : "bg-white border-[#E5E7EB] text-[#111827] hover:bg-[#FAF9F6]"
                               }`}
                             >
@@ -2662,13 +2662,13 @@ export default function DashboardPage() {
               </div>
 
               {/* RAG AI Medical Auditor */}
-              <div className="bg-[#0B1120] border border-slate-800 p-5 rounded-2xl text-white space-y-4 font-mono">
-                <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
-                  <div className="flex items-center gap-2 text-teal-300">
+              <div className="bg-[#FAF9F6] border border-[#E5E7EB] p-5 rounded-2xl text-[#111827] space-y-4">
+                <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-2.5">
+                  <div className="flex items-center gap-2 text-[#0F766E]">
                     <ShieldCheck className="w-4 h-4" />
-                    <span className="text-xs font-semibold uppercase tracking-wider">RAG AI Medical Claims Auditor</span>
+                    <span className="text-xs font-mono font-semibold uppercase tracking-wider">RAG AI Medical Claims Auditor</span>
                   </div>
-                  <span className="text-[10px] text-slate-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-800">
+                  <span className="text-[10px] font-mono text-[#6B7280] bg-white px-2 py-0.5 rounded border border-[#E5E7EB]">
                     Node V3.0
                   </span>
                 </div>
@@ -2676,19 +2676,19 @@ export default function DashboardPage() {
                 {selectedCampaign.aiTrustScore ? (
                   <div className="space-y-3.5">
                     <div className="grid grid-cols-2 gap-3.5">
-                      <div className="bg-slate-900 border border-slate-800 p-3 rounded-xl text-center">
-                        <span className="text-[10px] text-slate-400 block uppercase">AI Trust Index</span>
-                        <span className="text-xl font-bold text-emerald-400 block mt-1 tabular-nums">
+                      <div className="bg-white border border-[#E5E7EB] p-3 rounded-xl text-center">
+                        <span className="text-[10px] font-mono text-[#6B7280] block uppercase">AI Trust Index</span>
+                        <span className="text-xl font-bold text-[#059669] block mt-1 tabular-nums">
                           {selectedCampaign.aiTrustScore}%
                         </span>
                       </div>
-                      <div className="bg-slate-900 border border-slate-800 p-3 rounded-xl text-center">
-                        <span className="text-[10px] text-slate-400 block uppercase">Fraud Risk Rate</span>
+                      <div className="bg-white border border-[#E5E7EB] p-3 rounded-xl text-center">
+                        <span className="text-[10px] font-mono text-[#6B7280] block uppercase">Fraud Risk Rate</span>
                         <span
                           className={`text-xl font-bold block mt-1 tabular-nums ${
                             selectedCampaign.aiFraudProbability && selectedCampaign.aiFraudProbability > 30
-                              ? "text-rose-400"
-                              : "text-teal-300"
+                              ? "text-rose-600"
+                              : "text-[#0F766E]"
                           }`}
                         >
                           {selectedCampaign.aiFraudProbability || 0}%
@@ -2696,9 +2696,9 @@ export default function DashboardPage() {
                       </div>
                     </div>
 
-                    <div className="bg-slate-900 p-4 rounded-xl border border-slate-800 text-[11px] leading-relaxed space-y-1.5">
-                      <div className="text-teal-300 font-semibold">Clinical Alignment Audit Report</div>
-                      <p className="text-slate-300">
+                    <div className="bg-white p-4 rounded-xl border border-[#E5E7EB] text-xs leading-relaxed space-y-1.5">
+                      <div className="text-[#0F766E] font-semibold">Clinical Alignment Audit Report</div>
+                      <p className="text-[#4B5563]">
                         &ldquo;{selectedCampaign.aiAuditReport || "Approved by AI auditor without clinical anomalies."}&rdquo;
                       </p>
                     </div>
@@ -2707,7 +2707,7 @@ export default function DashboardPage() {
                       type="button"
                       onClick={() => runRAGAudit(selectedCampaign)}
                       disabled={isAuditing}
-                      className="w-full bg-slate-900 hover:bg-slate-800 text-teal-300 py-2.5 rounded-xl text-xs font-semibold transition-colors border border-slate-700 flex items-center justify-center gap-2 cursor-pointer"
+                      className="w-full bg-white hover:bg-[#F3F1EC] text-[#0F766E] py-2.5 rounded-xl text-xs font-semibold transition-colors border border-[#E5E7EB] flex items-center justify-center gap-2 cursor-pointer"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${isAuditing ? "animate-spin" : ""}`} />
                       <span>{isAuditing ? "Re-Auditing..." : "Run RAG Auditor Re-Scan"}</span>
@@ -2715,12 +2715,12 @@ export default function DashboardPage() {
                   </div>
                 ) : (
                   <div className="space-y-3.5">
-                    <p className="text-[11px] text-slate-300 bg-slate-900 p-3 rounded-xl border border-slate-800 leading-relaxed">
+                    <p className="text-xs text-[#4B5563] bg-white p-3 rounded-xl border border-[#E5E7EB] leading-relaxed">
                       Cross-check clinical guidelines, drug standards, and partner hospital fee grids against the patient appeal.
                     </p>
 
                     <div className="space-y-1.5">
-                      <label className="text-[10px] text-slate-400 uppercase tracking-wider block">
+                      <label className="text-[10px] font-mono text-[#6B7280] uppercase tracking-wider block">
                         OCR Prescription Text (Optional)
                       </label>
                       <textarea
@@ -2728,7 +2728,7 @@ export default function DashboardPage() {
                         value={auditText}
                         onChange={(e) => setAuditText(e.target.value)}
                         placeholder="Leave empty to auto-extract clinical records..."
-                        className="w-full bg-slate-900 text-slate-200 border border-slate-800 p-2.5 rounded-xl text-[11px] focus:outline-none focus:ring-1 focus:ring-teal-500"
+                        className="w-full bg-white text-[#111827] border border-[#E5E7EB] p-2.5 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 focus:border-[#0F766E]"
                       />
                     </div>
 
