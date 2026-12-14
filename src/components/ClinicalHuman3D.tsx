@@ -125,8 +125,8 @@ export default function ClinicalHuman3D({
         powerPreference: 'high-performance',
       });
     } catch {
-      setWebglError(true);
-      return;
+      const errTimer = setTimeout(() => setWebglError(true), 0);
+      return () => clearTimeout(errTimer);
     }
 
     const width = container.clientWidth || 380;

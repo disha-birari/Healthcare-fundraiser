@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import Image from 'next/image';
+import dynamic from 'next/dynamic';
 import { motion } from 'framer-motion';
 import { collection, onSnapshot } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
@@ -19,12 +19,21 @@ import {
   Lock,
   Activity,
   ArrowRight,
-  Building2,
-  CheckCircle2,
-  Stethoscope,
   Landmark,
   ReceiptText,
 } from 'lucide-react';
+
+const ClinicalHuman3D = dynamic(() => import('@/components/ClinicalHuman3D'), {
+  ssr: false,
+  loading: () => (
+    <div className="surface-card rounded-2xl p-8 h-[480px] flex items-center justify-center bg-white">
+      <div className="text-center space-y-2">
+        <div className="w-8 h-8 border-2 border-[#0F766E] border-t-transparent rounded-full animate-spin mx-auto" />
+        <p className="text-xs font-mono text-[#6B7280]">Initializing 3D Clinical Twin...</p>
+      </div>
+    </div>
+  ),
+});
 
 const WORKFLOW_STEPS = [
   {
@@ -118,6 +127,7 @@ export default function MediTrustLanding() {
       : 0;
   const fundingProgress = totalTarget > 0 ? Math.min(100, Math.round((totalRaised / totalTarget) * 100)) : 0;
   const uniqueDonorsCount = new Set(donors.map((d) => d.name.trim().toLowerCase())).size;
+  const featuredCampaign = campaigns.find((c) => c.isHospitalVerified) || campaigns[0];
 
   return (
     <div className="min-h-screen bg-[#FAF9F6] text-[#111827] flex flex-col">
@@ -188,14 +198,14 @@ export default function MediTrustLanding() {
       <main className="flex-1">
         {/* Hero Section */}
         <section id="overview" className="bg-grid-clinical border-b border-[#E5E7EB]">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 lg:py-24">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 lg:py-16">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
               {/* Hero Left */}
               <motion.div
                 initial={{ opacity: 0, y: 16 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.45 }}
-                className="lg:col-span-7 space-y-6"
+                className="lg:col-span-5 space-y-6"
               >
                 <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#F0FDFA] border border-[#99F6E4] text-[#0F766E] text-xs font-semibold">
                   <ShieldCheck className="w-3.5 h-3.5" />
@@ -244,72 +254,20 @@ export default function MediTrustLanding() {
                 </div>
               </motion.div>
 
-              {/* Hero Right: Clinical Verification Card */}
+              {/* Hero Right: Interactive 3D Anatomical Digital Twin */}
               <motion.div
                 initial={{ opacity: 0, y: 16 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.45, delay: 0.1 }}
-                className="lg:col-span-5"
+                className="lg:col-span-7"
               >
-                <div className="surface-card rounded-2xl p-6 space-y-5">
-                  <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-4">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-9 h-9 rounded-xl bg-[#F0FDFA] border border-[#99F6E4] flex items-center justify-center text-[#0F766E]">
-                        <Stethoscope className="w-4 h-4" />
-                      </div>
-                      <div>
-                        <div className="text-sm font-semibold text-[#111827]">
-                          Clinical Escrow Overview
-                        </div>
-                        <div className="text-[11px] font-mono text-[#6B7280]">
-                          ICD-10 &amp; On-Chain Verification
-                        </div>
-                      </div>
-                    </div>
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[#047857] text-[11px] font-semibold">
-                      <CheckCircle2 className="w-3 h-3" />
-                      Live Registry
-                    </span>
-                  </div>
-
-                  <div className="relative h-56 w-full rounded-xl bg-[#FAF9F6] border border-[#E5E7EB] flex items-center justify-center overflow-hidden">
-                    <Image
-                      src="/hologram.png"
-                      alt="MediTrust Clinical Diagnostics Visual"
-                      fill
-                      className="object-contain p-4"
-                      priority
-                    />
-                  </div>
-
-                  <div className="space-y-2.5 pt-1">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-[#6B7280] flex items-center gap-1.5">
-                        <Building2 className="w-3.5 h-3.5 text-[#0F766E]" />
-                        Hospital Verified Cases
-                      </span>
-                      <span className="font-semibold text-[#111827] tabular-nums">
-                        {totalVerified} / {campaigns.length}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-[#6B7280] flex items-center gap-1.5">
-                        <FileCheck2 className="w-3.5 h-3.5 text-[#0F766E]" />
-                        RAG Medical Claims Audit
-                      </span>
-                      <span className="font-semibold text-[#059669] tabular-nums">{averageTrust} / 100 Trust</span>
-                    </div>
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-[#6B7280] flex items-center gap-1.5">
-                        <Lock className="w-3.5 h-3.5 text-[#0F766E]" />
-                        Disbursement Model
-                      </span>
-                      <span className="font-mono text-[11px] font-semibold text-[#111827]">
-                        30% · 40% · 30%
-                      </span>
-                    </div>
-                  </div>
-                </div>
+                <ClinicalHuman3D
+                  patientName={featuredCampaign?.patientName || 'Active Patient Twin'}
+                  disease={featuredCampaign?.disease || 'Multi-System Clinical Scan'}
+                  hospitalName={featuredCampaign?.hospitalName || 'Partner Medical Center'}
+                  trustScore={featuredCampaign ? (featuredCampaign.aiTrustScore || calculateTrustScore(featuredCampaign)) : averageTrust}
+                  isVerified={featuredCampaign?.isHospitalVerified ?? true}
+                />
               </motion.div>
             </div>
           </div>
