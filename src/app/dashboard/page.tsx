@@ -9,7 +9,7 @@ import Image from "next/image";
 import { motion, AnimatePresence } from "framer-motion";
 import DonateOnChain from "@/components/DonateOnChain";
 import MilestoneReleaseOnChain from "@/components/MilestoneReleaseOnChain";
-import { getEtherscanTxUrl } from "@/lib/web3Config";
+import { getEtherscanTxUrl, INR_TO_ETH_RATE, MERCHANT_UPI_ID } from "@/lib/web3Config";
 import { ConnectButton } from "@rainbow-me/rainbowkit";
 import {
   HeartHandshake,
@@ -533,7 +533,7 @@ export default function DashboardPage() {
         disease: selectedCampaign!.disease,
         icdCode: selectedCampaign!.icdCode || "ICD-10 General",
         amountInr: donationAmount,
-        amountEth: `${(donationAmount / 300000).toFixed(4)} ETH`,
+        amountEth: `${(donationAmount / INR_TO_ETH_RATE).toFixed(4)} ETH`,
         paymentMethod: "blockchain",
         taxExemptionCode: `80G-MED-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`,
         timestamp: new Date().toISOString(),
@@ -624,7 +624,7 @@ export default function DashboardPage() {
         disease: selectedCampaign.disease,
         icdCode: selectedCampaign.icdCode || "ICD-10 General",
         amountInr: donationAmount,
-        amountEth: `${(donationAmount / 300000).toFixed(4)} ETH`,
+        amountEth: `${(donationAmount / INR_TO_ETH_RATE).toFixed(4)} ETH`,
         paymentMethod,
         taxExemptionCode: `80G-MED-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`,
         timestamp: new Date().toISOString(),
@@ -683,19 +683,9 @@ export default function DashboardPage() {
     if (!campaign || !campaign.id) return;
     setIsAuditing(true);
 
-    const defaultMockScans: Record<string, string> = {
-      "Acute Lymphoblastic Leukemia":
-        "PATIENT ADMISSION & PRESCRIPTION CHART. Hospital Name: Apollo Hospitals, Hyderabad. Patient Name: Pranav Patil. Clinical Diagnosis: Acute Lymphoblastic Leukemia (AML-92). Indicated Treatment: Induction Chemotherapy using Vincristine, L-asparaginase, and Daunorubicin. Expected hospital stay: 14 days in oncology isolation ward. Approved surgery & treatment fees billing estimate: ₹6,50,000. Verified and signed by Dr. R. K. Sen, Oncology Chief.",
-      "Cardiac Bypass":
-        "FORTIS HEALTH CENTER. Discharge & Treatment Invoice. Patient: Meera Nair. Surgery: Coronary Artery Bypass Grafting (CABG) sternotomy. Support items: ICU post-op ventilator care 2 days, bypass catheter tubes. Medications: Aspirin, Clopidogrel. Total billing: ₹4,50,000.",
-      "Spinal Reconstructive Surgery":
-        "MANIPAL NEURO & ORTHO CENTRE. Clinical Intake Document. Patient Name: Rohan Das. Diagnosis: Lumbar L4-L5 vertebrae collapse. Required Treatment: Spinal reconstructive lumbar fusion with pedicle titanium screws and orthopedic rods. Intensive post-op physical therapy. Estimate charges: ₹8,00,000.",
-    };
-
     const targetOcrText =
-      auditText ||
-      defaultMockScans[campaign.disease] ||
-      `PATIENT ADMISSION CLINICAL CASE SHEET. Patient Name: ${campaign.patientName}. Declared Diagnosis: ${campaign.disease}. Prescribed surgical treatment, medical supplies, and intensive ward recovery. Target hospital pricing estimate: ₹${campaign.targetAmount.toLocaleString()}.`;
+      auditText.trim() ||
+      `PATIENT ADMISSION CLINICAL CASE SHEET. Hospital: ${campaign.hospitalName}. Patient Name: ${campaign.patientName}. Declared Diagnosis: ${campaign.disease}. Clinical Summary: ${campaign.story || "Prescribed surgical treatment, medical supplies, and intensive ward recovery."} Target hospital pricing estimate: ₹${campaign.targetAmount.toLocaleString()}.`;
 
     try {
       const response = await fetch("/api/audit", {
@@ -872,10 +862,14 @@ export default function DashboardPage() {
 
   // Header statistics
   const totalRaised = campaigns.reduce((acc, curr) => acc + curr.raisedAmount, 0);
+  const totalTarget = campaigns.reduce((acc, curr) => acc + curr.targetAmount, 0);
+  const fundingProgress = totalTarget > 0 ? Math.min(100, Math.round((totalRaised / totalTarget) * 100)) : 0;
   const totalVerified = campaigns.filter((c) => c.isHospitalVerified).length;
+  const verifiedProgress = campaigns.length > 0 ? Math.round((totalVerified / campaigns.length) * 100) : 0;
   const uniqueDonorsCount = new Set(donors.map((d) => d.name)).size;
+  const supporterProgress = campaigns.length > 0 ? Math.min(100, Math.round((uniqueDonorsCount / (campaigns.length * 3)) * 100)) : 0;
   const averageTrust = campaigns.length
-    ? Math.round(campaigns.reduce((acc, curr) => acc + calculateTrustScore(curr), 0) / campaigns.length)
+    ? Math.round(campaigns.reduce((acc, curr) => acc + (curr.aiTrustScore || calculateTrustScore(curr)), 0) / campaigns.length)
     : 0;
 
   // Filter & Search Campaigns
@@ -1014,7 +1008,7 @@ export default function DashboardPage() {
             <div className="w-full bg-[#F3F1EC] h-1.5 rounded-full mt-3 overflow-hidden">
               <motion.div
                 initial={{ width: 0 }}
-                animate={{ width: "80%" }}
+                animate={{ width: `${fundingProgress}%` }}
                 transition={{ duration: 0.8, ease: [0.22, 1, 0.36, 1] }}
                 className="bg-[#0F766E] h-full rounded-full"
               />
@@ -1032,7 +1026,7 @@ export default function DashboardPage() {
             <div className="w-full bg-[#F3F1EC] h-1.5 rounded-full mt-3 overflow-hidden">
               <motion.div
                 initial={{ width: 0 }}
-                animate={{ width: "70%" }}
+                animate={{ width: `${verifiedProgress}%` }}
                 transition={{ duration: 0.8, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
                 className="bg-[#059669] h-full rounded-full"
               />
@@ -1050,7 +1044,7 @@ export default function DashboardPage() {
             <div className="w-full bg-[#F3F1EC] h-1.5 rounded-full mt-3 overflow-hidden">
               <motion.div
                 initial={{ width: 0 }}
-                animate={{ width: "65%" }}
+                animate={{ width: `${supporterProgress}%` }}
                 transition={{ duration: 0.8, delay: 0.16, ease: [0.22, 1, 0.36, 1] }}
                 className="bg-[#0284C7] h-full rounded-full"
               />
@@ -3054,7 +3048,7 @@ export default function DashboardPage() {
                     <div className="bg-[#FAF9F6] border border-[#E5E7EB] rounded-2xl p-4 space-y-3.5">
                       <div className="flex items-center gap-4">
                         {(() => {
-                          const upiAddress = "dishabirari21@okicici";
+                          const upiAddress = MERCHANT_UPI_ID;
                           const upiLink = `upi://pay?pa=${upiAddress}&pn=MediTrust%20Escrow&am=${
                             donationAmount || 5000
                           }&cu=INR&tn=MediTrust%20Escrow%20Deposit`;

@@ -1,4 +1,5 @@
 const { ethers } = require("hardhat");
+const { getDeployedContractAddress } = require("./contractConfig");
 
 async function main() {
   console.log("\n==========================================================================");
@@ -9,7 +10,7 @@ async function main() {
   const donor = signers[0];     // Account #0: 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 (Donor)
   const auditor = signers[1];   // Account #1: 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 (Hospital Auditor & Recipient)
 
-  const contractAddress = "0x8464135c8F25Da09e49BC8782676a84730C318bC";
+  const contractAddress = getDeployedContractAddress();
   const MediTrustFactory = await ethers.getContractFactory("MediTrustCrowdfunding");
   
   const contractAsDonor = MediTrustFactory.attach(contractAddress).connect(donor);
