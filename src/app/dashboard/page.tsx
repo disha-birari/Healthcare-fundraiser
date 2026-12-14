@@ -75,7 +75,6 @@ export type AuditedCampaign = Campaign & {
 };
 
 const LiveMap = dynamic(() => import("@/components/LiveMap"), { ssr: false });
-const ClinicalHuman3D = dynamic(() => import("@/components/ClinicalHuman3D"), { ssr: false });
 
 const mumbaiRoute = [
   { lat: 19.0760, lng: 72.8777 },
@@ -1080,20 +1079,6 @@ export default function DashboardPage() {
               transition={{ duration: 0.2 }}
               className="space-y-6"
             >
-              {/* 3D Clinical Digital Twin */}
-              <ClinicalHuman3D
-                patientName={(selectedCampaign || filteredCampaigns[0] || campaigns[0])?.patientName}
-                disease={(selectedCampaign || filteredCampaigns[0] || campaigns[0])?.disease}
-                hospitalName={(selectedCampaign || filteredCampaigns[0] || campaigns[0])?.hospitalName}
-                trustScore={
-                  (selectedCampaign || filteredCampaigns[0] || campaigns[0])?.aiTrustScore ||
-                  ((selectedCampaign || filteredCampaigns[0] || campaigns[0])
-                    ? calculateTrustScore(selectedCampaign || filteredCampaigns[0] || campaigns[0])
-                    : 94)
-                }
-                isVerified={(selectedCampaign || filteredCampaigns[0] || campaigns[0])?.isHospitalVerified}
-              />
-
               {/* Search & Filter Bar */}
               <div className="surface-card p-4 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div className="relative flex-1">
