@@ -215,12 +215,15 @@ export default function DashboardPage() {
   const [selectedCampaign, setSelectedCampaign] = useState<AuditedCampaign | null>(null);
   const [donationAmount, setDonationAmount] = useState<number>(5000);
   const [donorName, setDonorName] = useState("");
+  const [donorEmail, setDonorEmail] = useState("");
+  const [thankYouBanner, setThankYouBanner] = useState("");
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [isSuccessAnimation, setIsSuccessAnimation] = useState(false);
   const [gatewayStep, setGatewayStep] = useState<number>(0);
 
-  // Real-time Transaction states
-  const [paymentMethod, setPaymentMethod] = useState<"upi" | "card" | "blockchain">("upi");
+  // Real-time Transaction & Calling states
+  const [paymentMethod, setPaymentMethod] = useState<"razorpay" | "upi" | "card" | "blockchain">("razorpay");
+  const [isRazorpayLoading, setIsRazorpayLoading] = useState(false);
   const [upiId, setUpiId] = useState("");
   const [cardNumber, setCardNumber] = useState("");
   const [cardExpiry, setCardExpiry] = useState("");
@@ -228,6 +231,8 @@ export default function DashboardPage() {
   const [cardHolder, setCardHolder] = useState("");
   const [latestTxHash, setLatestTxHash] = useState("");
   const [isReceiptView, setIsReceiptView] = useState(false);
+  const [liveGpsWatchId, setLiveGpsWatchId] = useState<number | null>(null);
+  const [isCallingId, setIsCallingId] = useState<string | null>(null);
 
   // Hospital Cost Breakdown & Surgery Status (synced to selected campaign in Firestore)
   const [adminCampaignId, setAdminCampaignId] = useState<string>("");
@@ -591,6 +596,8 @@ export default function DashboardPage() {
     setSelectedCampaign(campaign);
     setDonationAmount(5000);
     setDonorName("");
+    setDonorEmail("");
+    setThankYouBanner("");
     setUpiId("");
     setCardNumber("");
     setCardExpiry("");
@@ -598,80 +605,231 @@ export default function DashboardPage() {
     setCardHolder("");
     setLatestTxHash("");
     setIsReceiptView(false);
-    setPaymentMethod("upi");
+    setPaymentMethod("razorpay");
     setIsPaymentModalOpen(true);
     setIsSuccessAnimation(false);
   };
 
-  const handleOnChainSuccess = async (txHash: string) => {
-    setIsSuccessAnimation(true);
-    const newRaisedAmount = Math.min(selectedCampaign!.targetAmount, selectedCampaign!.raisedAmount + donationAmount);
+  const sendDonorThankYou = async (params: {
+    donorName: string;
+    donorEmail: string;
+    amountInr: number;
+    patientName: string;
+    hospitalName: string;
+    receiptId: string;
+    txHash: string;
+    paymentMethod: string;
+    taxExemptionCode: string;
+  }) => {
+    const fallbackMsg = `Thank you, ${params.donorName}, for contributing ₹${params.amountInr.toLocaleString()} toward ${params.patientName}'s care at ${params.hospitalName}.`;
+    setThankYouBanner(fallbackMsg);
+
+    if (!params.donorEmail) return;
+
+    try {
+      const res = await fetch("/api/notify-donor", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(params),
+      });
+      const data = await res.json();
+      if (res.ok && data.thankYouMessage) {
+        setThankYouBanner(data.thankYouMessage);
+        if (data.emailStatus === "sent") {
+          showToast(`Thank-you email & 80G receipt sent to ${params.donorEmail}.`, "success");
+        } else {
+          showToast("Thank-you receipt logged in Firestore (configure RESEND_API_KEY for SMTP/email delivery).", "info");
+        }
+      }
+    } catch (err) {
+      console.warn("Donor thank-you automation error:", err);
+    }
+  };
+
+  const loadRazorpayScript = (): Promise<boolean> => {
+    return new Promise((resolve) => {
+      if (typeof window === "undefined") return resolve(false);
+      if ((window as unknown as { Razorpay?: unknown }).Razorpay) return resolve(true);
+      const script = document.createElement("script");
+      script.src = "https://checkout.razorpay.com/v1/checkout.js";
+      script.onload = () => resolve(true);
+      script.onerror = () => resolve(false);
+      document.body.appendChild(script);
+    });
+  };
+
+  const recordCompletedDonation = async (
+    txRef: string,
+    channel: "upi" | "card" | "blockchain",
+    channelLabel: string
+  ) => {
+    if (!selectedCampaign) return;
+    const newRaisedAmount = Math.min(selectedCampaign.targetAmount, selectedCampaign.raisedAmount + donationAmount);
 
     setCampaigns((prev) =>
-      prev.map((c) => (c.id === selectedCampaign!.id ? { ...c, raisedAmount: newRaisedAmount } : c))
+      prev.map((c) => (c.id === selectedCampaign.id ? { ...c, raisedAmount: newRaisedAmount } : c))
     );
     setSelectedCampaign((prev) => (prev ? { ...prev, raisedAmount: newRaisedAmount } : null));
 
+    if (selectedCampaign.id) {
+      await updateDoc(doc(db, "campaigns", selectedCampaign.id), { raisedAmount: newRaisedAmount }).catch(() => null);
+    }
+
+    await addDoc(collection(db, "donors"), {
+      name: donorName || "Supporter",
+      amount: donationAmount,
+      campaignId: selectedCampaign.id || "1",
+      campaignTitle: selectedCampaign.title,
+      timestamp: new Date().toISOString(),
+    }).catch(() => null);
+
+    await addDoc(collection(db, "logs"), {
+      type: "donation",
+      message: `PHILANTHROPIST DEPOSIT: ${donorName || "Supporter"} donated ₹${donationAmount.toLocaleString()} to ${selectedCampaign.patientName} via ${channelLabel.toUpperCase()}. Ref: ${txRef.slice(0, 14)}...`,
+      timestamp: new Date().toISOString(),
+    }).catch(() => null);
+
+    const receiptId = `RCP-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`;
+    const taxExemptionCode = `80G-MED-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`;
+
+    const newReceipt: MedicalReceipt = {
+      receiptId,
+      txHash: txRef,
+      patientName: selectedCampaign.patientName,
+      patientId: `MRN-${selectedCampaign.patientName.slice(0, 2).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`,
+      donorName: donorName || "Supporter",
+      hospitalName: selectedCampaign.hospitalName,
+      hospitalBillingId: `HOSP-${selectedCampaign.hospitalName.slice(0, 4).toUpperCase()}-NODE`,
+      disease: selectedCampaign.disease,
+      icdCode: selectedCampaign.icdCode || "ICD-10 General",
+      amountInr: donationAmount,
+      amountEth: `${(donationAmount / INR_TO_ETH_RATE).toFixed(4)} ETH`,
+      paymentMethod: channel,
+      taxExemptionCode,
+      timestamp: new Date().toISOString(),
+      qrChecksum: `VERIFIED-80G-${txRef}`,
+      breakdown: {
+        hospitalDepositPercent: 60,
+        surgicalSuppliesPercent: 20,
+        postOpCarePercent: 20,
+      },
+    };
+    await addDoc(collection(db, "receipts"), newReceipt).catch(() => null);
+
+    setLatestTxHash(txRef);
+    await sendDonorThankYou({
+      donorName: donorName || "Supporter",
+      donorEmail,
+      amountInr: donationAmount,
+      patientName: selectedCampaign.patientName,
+      hospitalName: selectedCampaign.hospitalName,
+      receiptId,
+      txHash: txRef,
+      paymentMethod: channelLabel,
+      taxExemptionCode,
+    });
+  };
+
+  const processRazorpayDonation = async () => {
+    if (!donorName || !donorEmail) {
+      showToast("Please enter your full name and email for the 80G receipt.", "error");
+      return;
+    }
+    if (donationAmount <= 0 || !selectedCampaign) return;
+
+    setIsRazorpayLoading(true);
     try {
-      if (selectedCampaign?.id) {
-        const campaignRef = doc(db, "campaigns", selectedCampaign.id);
-        await updateDoc(campaignRef, { raisedAmount: newRaisedAmount }).catch(() => null);
+      const orderRes = await fetch("/api/razorpay/order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          amountInr: donationAmount,
+          campaignId: selectedCampaign.id,
+          donorName,
+        }),
+      });
+      const orderData = await orderRes.json();
+      if (!orderRes.ok) {
+        showToast(orderData.error || "Razorpay keys not configured yet.", "error");
+        setIsRazorpayLoading(false);
+        return;
       }
 
-      const newDonor: Donor = {
-        name: donorName || "Web3 Donor",
-        amount: donationAmount,
-        campaignId: selectedCampaign!.id || "1",
-        campaignTitle: selectedCampaign!.title,
-        timestamp: new Date().toISOString(),
-      };
-      await addDoc(collection(db, "donors"), newDonor).catch(() => null);
+      const loaded = await loadRazorpayScript();
+      if (!loaded) {
+        showToast("Could not load Razorpay Checkout SDK.", "error");
+        setIsRazorpayLoading(false);
+        return;
+      }
 
-      await addDoc(collection(db, "logs"), {
-        type: "donation",
-        message: `PHILANTHROPIST DEPOSIT: ${donorName || "Web3 Donor"} donated ₹${donationAmount.toLocaleString()} to ${selectedCampaign!.patientName} via BLOCKCHAIN. Transaction Hash: ${txHash.slice(0, 10)}...`,
-        timestamp: new Date().toISOString(),
-      }).catch(() => null);
+      const RazorpayCtor = (window as unknown as {
+        Razorpay: new (opts: Record<string, unknown>) => { open: () => void };
+      }).Razorpay;
 
-      const newReceipt: MedicalReceipt = {
-        receiptId: `RCP-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`,
-        txHash,
-        patientName: selectedCampaign!.patientName,
-        patientId: `MRN-${selectedCampaign!.patientName.slice(0, 2).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`,
-        donorName: donorName || "Web3 Donor",
-        hospitalName: selectedCampaign!.hospitalName,
-        hospitalBillingId: `HOSP-${selectedCampaign!.hospitalName.slice(0, 4).toUpperCase()}-NODE`,
-        disease: selectedCampaign!.disease,
-        icdCode: selectedCampaign!.icdCode || "ICD-10 General",
-        amountInr: donationAmount,
-        amountEth: `${(donationAmount / INR_TO_ETH_RATE).toFixed(4)} ETH`,
-        paymentMethod: "blockchain",
-        taxExemptionCode: `80G-MED-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`,
-        timestamp: new Date().toISOString(),
-        qrChecksum: `VERIFIED-80G-${txHash}`,
-        breakdown: {
-          hospitalDepositPercent: 60,
-          surgicalSuppliesPercent: 20,
-          postOpCarePercent: 20,
+      const rzp = new RazorpayCtor({
+        key: orderData.keyId,
+        amount: orderData.amount,
+        currency: orderData.currency,
+        name: "MediTrust Clinical Escrow",
+        description: `Escrow support for ${selectedCampaign.patientName}`,
+        order_id: orderData.orderId,
+        prefill: {
+          name: donorName,
+          email: donorEmail,
         },
-      };
-      await addDoc(collection(db, "receipts"), newReceipt).catch(() => null);
+        theme: { color: "#0F766E" },
+        handler: async (response: {
+          razorpay_order_id: string;
+          razorpay_payment_id: string;
+          razorpay_signature: string;
+        }) => {
+          setIsSuccessAnimation(true);
+          const verifyRes = await fetch("/api/razorpay/verify", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(response),
+          });
+          const verifyData = await verifyRes.json();
+          if (verifyRes.ok && verifyData.verified) {
+            await recordCompletedDonation(response.razorpay_payment_id, "upi", "Razorpay");
+            setIsSuccessAnimation(false);
+            setIsReceiptView(true);
+          } else {
+            setIsSuccessAnimation(false);
+            showToast(verifyData.error || "Razorpay signature verification failed.", "error");
+          }
+        },
+        modal: {
+          ondismiss: () => setIsRazorpayLoading(false),
+        },
+      });
+      rzp.open();
+    } catch (err) {
+      console.error("Razorpay checkout failed:", err);
+      showToast("Razorpay checkout error.", "error");
+    } finally {
+      setIsRazorpayLoading(false);
+    }
+  };
+
+  const handleOnChainSuccess = async (txHash: string) => {
+    setIsSuccessAnimation(true);
+    try {
+      await recordCompletedDonation(txHash, "blockchain", "Blockchain");
     } catch (firebaseErr) {
       console.warn("Firestore sync optional warning:", firebaseErr);
     }
-
-    setLatestTxHash(txHash);
     setTimeout(() => {
       setIsSuccessAnimation(false);
       setIsReceiptView(true);
-    }, 1200);
+    }, 1000);
   };
 
   const processMockDonation = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (paymentMethod === "blockchain") return;
-    if (!donorName) {
-      showToast("Please enter your full name.", "error");
+    if (paymentMethod === "blockchain" || paymentMethod === "razorpay") return;
+    if (!donorName || !donorEmail) {
+      showToast("Please enter your full name and email address.", "error");
       return;
     }
     if (donationAmount <= 0 || !selectedCampaign) return;
@@ -702,51 +860,8 @@ export default function DashboardPage() {
       const txHash =
         "0x" +
         Array.from({ length: 40 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
-      setLatestTxHash(txHash);
 
-      const campaignRef = doc(db, "campaigns", selectedCampaign.id!);
-      await updateDoc(campaignRef, {
-        raisedAmount: Math.min(selectedCampaign.targetAmount, selectedCampaign.raisedAmount + donationAmount),
-      });
-
-      const newDonor: Donor = {
-        name: donorName,
-        amount: donationAmount,
-        campaignId: selectedCampaign.id!,
-        campaignTitle: selectedCampaign.title,
-        timestamp: new Date().toISOString(),
-      };
-      await addDoc(collection(db, "donors"), newDonor);
-
-      await addDoc(collection(db, "logs"), {
-        type: "donation",
-        message: `PHILANTHROPIST DEPOSIT: ${donorName} donated ₹${donationAmount.toLocaleString()} to ${selectedCampaign.patientName} via ${paymentMethod.toUpperCase()}. Transaction Hash: ${txHash.slice(0, 10)}...`,
-        timestamp: new Date().toISOString(),
-      });
-
-      const newReceipt: MedicalReceipt = {
-        receiptId: `RCP-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`,
-        txHash,
-        patientName: selectedCampaign.patientName,
-        patientId: `MRN-${selectedCampaign.patientName.slice(0, 2).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`,
-        donorName,
-        hospitalName: selectedCampaign.hospitalName,
-        hospitalBillingId: `HOSP-${selectedCampaign.hospitalName.slice(0, 4).toUpperCase()}-NODE`,
-        disease: selectedCampaign.disease,
-        icdCode: selectedCampaign.icdCode || "ICD-10 General",
-        amountInr: donationAmount,
-        amountEth: `${(donationAmount / INR_TO_ETH_RATE).toFixed(4)} ETH`,
-        paymentMethod,
-        taxExemptionCode: `80G-MED-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`,
-        timestamp: new Date().toISOString(),
-        qrChecksum: `VERIFIED-80G-${txHash}`,
-        breakdown: {
-          hospitalDepositPercent: 60,
-          surgicalSuppliesPercent: 20,
-          postOpCarePercent: 20,
-        },
-      };
-      await addDoc(collection(db, "receipts"), newReceipt);
+      await recordCompletedDonation(txHash, paymentMethod, paymentMethod.toUpperCase());
 
       setGatewayStep(0);
       let currentStep = 0;
@@ -758,7 +873,7 @@ export default function DashboardPage() {
           setIsSuccessAnimation(false);
           setIsReceiptView(true);
         }
-      }, 850);
+      }, 750);
     } catch (err) {
       console.error("Donation failed:", err);
       showToast("Cloud sync failed. Verification of transaction failed.", "error");
@@ -995,6 +1110,78 @@ export default function DashboardPage() {
       console.error("Failed to register ambulance:", err);
       showToast("Could not register ambulance.", "error");
     }
+  };
+
+  const initiateRealTimeCall = async (params: {
+    id: string;
+    targetName: string;
+    targetPhone: string;
+    contextLabel: string;
+    ambulanceVehicle?: string;
+    hospitalName?: string;
+  }) => {
+    setIsCallingId(params.id);
+    try {
+      const res = await fetch("/api/call", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          targetName: params.targetName,
+          targetPhone: params.targetPhone,
+          callerName: "MediTrust Coordinator",
+          contextLabel: params.contextLabel,
+          ambulanceVehicle: params.ambulanceVehicle,
+          hospitalName: params.hospitalName,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.callStatus === "bridged_twilio") {
+        showToast(`Voice call bridged to ${params.targetName} (${params.targetPhone}).`, "success");
+      } else {
+        showToast(`Call logged to dispatch stream. Opening dialer for ${params.targetPhone}.`, "info");
+        if (typeof window !== "undefined") {
+          window.location.href = `tel:${params.targetPhone}`;
+        }
+      }
+    } catch (err) {
+      console.error("Call initiation failed:", err);
+      showToast("Could not reach call bridge; opening device dialer.", "info");
+      if (typeof window !== "undefined") {
+        window.location.href = `tel:${params.targetPhone}`;
+      }
+    } finally {
+      setIsCallingId(null);
+    }
+  };
+
+  const toggleLiveGpsTracking = () => {
+    if (liveGpsWatchId !== null) {
+      navigator.geolocation.clearWatch(liveGpsWatchId);
+      setLiveGpsWatchId(null);
+      showToast("Live GPS telemetry broadcast stopped.", "info");
+      return;
+    }
+    const targetAmb = ambulances.find((a) => a.id === selectedAmbulanceId);
+    if (!targetAmb?.id || !navigator.geolocation) {
+      showToast("Select an ambulance unit and ensure browser geolocation is enabled.", "error");
+      return;
+    }
+    const ambId = targetAmb.id;
+    const watchId = navigator.geolocation.watchPosition(
+      async (pos) => {
+        await updateDoc(doc(db, "ambulances", ambId), {
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          status: "In Transit",
+        }).catch(() => null);
+      },
+      () => {
+        showToast("GPS watch permission denied.", "error");
+      },
+      { enableHighAccuracy: true, maximumAge: 3000 }
+    );
+    setLiveGpsWatchId(watchId);
+    showToast(`Live GPS tracking active for ${targetAmb.vehicleNumber}.`, "success");
   };
 
   const saveHospitalAllocations = async () => {
@@ -2260,17 +2447,28 @@ export default function DashboardPage() {
                               </div>
                             </div>
 
-                            <a
-                              href={`tel:${amb.driverPhone}`}
-                              onClick={(e) => e.stopPropagation()}
-                              className={`w-full py-1.5 rounded-lg text-[11px] font-semibold text-center border inline-flex items-center justify-center gap-1.5 transition-colors ${isSelected
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                initiateRealTimeCall({
+                                  id: amb.id || amb.vehicleNumber,
+                                  targetName: amb.driverName,
+                                  targetPhone: amb.driverPhone,
+                                  contextLabel: "Ambulance Driver",
+                                  ambulanceVehicle: amb.vehicleNumber,
+                                  hospitalName: hospitals.find((h) => h.id === selectedHospitalId)?.name,
+                                });
+                              }}
+                              disabled={isCallingId === (amb.id || amb.vehicleNumber)}
+                              className={`w-full py-1.5 rounded-lg text-[11px] font-semibold text-center border inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${isSelected
                                   ? "bg-[#0F766E] border-[#0F766E] text-white hover:bg-[#0D625B]"
                                   : "bg-white border-[#E5E7EB] text-[#111827] hover:bg-[#FAF9F6]"
                                 }`}
                             >
                               <Phone className="w-3 h-3" />
-                              <span>Call Driver</span>
-                            </a>
+                              <span>{isCallingId === (amb.id || amb.vehicleNumber) ? "Calling..." : "Call Driver (Live)"}</span>
+                            </button>
                           </button>
                         );
                       })}
@@ -2315,7 +2513,7 @@ export default function DashboardPage() {
                         );
                       })()}
 
-                      <div>
+                      <div className="space-y-2">
                         {isSimulating ? (
                           <button
                             type="button"
@@ -2333,6 +2531,17 @@ export default function DashboardPage() {
                             Dispatch Selected Unit
                           </button>
                         )}
+                        <button
+                          type="button"
+                          onClick={toggleLiveGpsTracking}
+                          className={`w-full py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                            liveGpsWatchId !== null
+                              ? "bg-emerald-50 border-emerald-300 text-emerald-800"
+                              : "bg-white border-[#E2E8F0] text-[#0F172A] hover:bg-[#F8FAFC]"
+                          }`}
+                        >
+                          {liveGpsWatchId !== null ? "Stop Live GPS Broadcast" : "Stream Live Device GPS"}
+                        </button>
                       </div>
                     </div>
                   )}
@@ -2510,6 +2719,22 @@ export default function DashboardPage() {
                                     </div>
                                   )}
 
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      initiateRealTimeCall({
+                                        id: h.id || h.name,
+                                        targetName: h.name,
+                                        targetPhone: h.phone,
+                                        contextLabel: "Hospital Desk",
+                                        hospitalName: h.name,
+                                      })
+                                    }
+                                    className="px-2.5 py-2 rounded-lg text-xs font-semibold border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] text-[#0F172A] inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Phone className="w-3 h-3 text-[#0F766E]" />
+                                    <span>Call</span>
+                                  </button>
                                   <button
                                     type="button"
                                     onClick={async () => {
@@ -3183,7 +3408,21 @@ export default function DashboardPage() {
                   </div>
                 </div>
               ) : isReceiptView ? (
-                <div className="space-y-6">
+                <div className="space-y-5">
+                  {thankYouBanner && (
+                    <div className="bg-[#ECFDF5] border border-[#A7F3D0] rounded-xl p-4 text-xs text-[#065F46] space-y-1">
+                      <div className="font-semibold flex items-center gap-1.5">
+                        <CheckCircle2 className="w-4 h-4 text-[#059669]" />
+                        <span>Thank You for Your Contribution!</span>
+                      </div>
+                      <p className="leading-relaxed">{thankYouBanner}</p>
+                      {donorEmail && (
+                        <p className="text-[11px] font-mono text-[#047857]">
+                          Receipt notification sent to {donorEmail}
+                        </p>
+                      )}
+                    </div>
+                  )}
                   <div className="print-receipt-only border border-dashed border-[#D1D5DB] rounded-2xl p-6 bg-[#FAF9F6] space-y-5 text-[#111827]">
                     <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-4">
                       <div>
@@ -3304,6 +3543,20 @@ export default function DashboardPage() {
                     </div>
                   </div>
 
+                  <div>
+                    <label className="text-[11px] font-semibold text-[#4B5563] block mb-1">
+                      Email Address (For Automated Thank-You &amp; 80G Receipt)
+                    </label>
+                    <input
+                      type="email"
+                      placeholder="donor@example.com"
+                      value={donorEmail}
+                      onChange={(e) => setDonorEmail(e.target.value)}
+                      required
+                      className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] text-xs focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                    />
+                  </div>
+
                   <div className="grid grid-cols-3 gap-2">
                     {[2000, 5000, 10000].map((amt) => (
                       <button
@@ -3324,8 +3577,9 @@ export default function DashboardPage() {
                     <span className="text-[11px] font-mono font-semibold text-[#6B7280] block mb-2 uppercase">
                       Settlement Channel
                     </span>
-                    <div className="grid grid-cols-3 gap-1.5 bg-[#F3F1EC] p-1 rounded-xl">
+                    <div className="grid grid-cols-4 gap-1.5 bg-[#F1F5F9] p-1 rounded-xl">
                       {[
+                        { id: "razorpay", label: "Razorpay", icon: ShieldCheck },
                         { id: "upi", label: "UPI", icon: QrCode },
                         { id: "card", label: "Card", icon: CreditCard },
                         { id: "blockchain", label: "Web3", icon: Link2 },
@@ -3336,8 +3590,8 @@ export default function DashboardPage() {
                           <button
                             key={ch.id}
                             type="button"
-                            onClick={() => setPaymentMethod(ch.id as "upi" | "card" | "blockchain")}
-                            className={`py-2 rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${active ? "bg-white text-[#0F766E] shadow-2xs" : "text-[#6B7280] hover:text-[#111827]"
+                            onClick={() => setPaymentMethod(ch.id as "razorpay" | "upi" | "card" | "blockchain")}
+                            className={`py-2 rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-1 cursor-pointer ${active ? "bg-white text-[#0F766E] shadow-2xs" : "text-[#64748B] hover:text-[#0F172A]"
                               }`}
                           >
                             <Icon className="w-3.5 h-3.5" />
@@ -3348,7 +3602,26 @@ export default function DashboardPage() {
                     </div>
                   </div>
 
-                  {paymentMethod === "blockchain" ? (
+                  {paymentMethod === "razorpay" ? (
+                    <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl p-4 space-y-3">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold text-[#0F172A]">Razorpay Verified Checkout</span>
+                        <span className="font-mono text-[11px] text-[#0F766E]">UPI · Cards · NetBanking</span>
+                      </div>
+                      <p className="text-[11px] text-[#64748B] leading-relaxed">
+                        Opens the official Razorpay payment modal, verifies the HMAC signature on the server, and emails your 80G receipt automatically.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={processRazorpayDonation}
+                        disabled={isRazorpayLoading}
+                        className="w-full bg-[#0F766E] hover:bg-[#115E59] disabled:opacity-50 text-white py-3 rounded-xl text-xs font-semibold shadow-sm transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
+                      >
+                        <Lock className="w-3.5 h-3.5" />
+                        <span>{isRazorpayLoading ? "Initializing Razorpay..." : `Pay ₹${donationAmount.toLocaleString()} with Razorpay`}</span>
+                      </button>
+                    </div>
+                  ) : paymentMethod === "blockchain" ? (
                     <DonateOnChain
                       campaignId={Math.max(
                         1,
@@ -3477,7 +3750,7 @@ export default function DashboardPage() {
                     </div>
                   )}
 
-                  {paymentMethod !== "blockchain" && (
+                  {paymentMethod !== "blockchain" && paymentMethod !== "razorpay" && (
                     <button
                       type="submit"
                       className="w-full bg-[#0F766E] hover:bg-[#115E59] text-white py-3 rounded-xl text-xs font-semibold shadow-sm transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
