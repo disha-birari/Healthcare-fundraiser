@@ -36,6 +36,7 @@ import {
   Building2,
   Loader2,
   Navigation,
+  Menu,
 } from "lucide-react";
 import {
   Campaign,
@@ -113,18 +114,39 @@ function getDistanceFromLatLonInKm(lat1: number, lon1: number, lat2: number, lon
 
 type TabId = "donor" | "patient" | "admin" | "leaderboard" | "ambulance" | "receipts" | "triage";
 
-const NAV_TABS: { id: TabId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { id: "donor", label: "Browse Cases", icon: HeartHandshake },
-  { id: "patient", label: "Create Appeal", icon: Plus },
-  { id: "admin", label: "Verification Hub", icon: ShieldCheck },
-  { id: "leaderboard", label: "Leaderboard", icon: Trophy },
-  { id: "ambulance", label: "Ambulance", icon: AmbulanceIcon },
-  { id: "receipts", label: "ERP Receipts", icon: FileText },
-  { id: "triage", label: "AI Triage", icon: Sparkles },
+const NAV_GROUPS: {
+  group: string;
+  items: { id: TabId; label: string; subtitle: string; icon: React.ComponentType<{ className?: string }> }[];
+}[] = [
+  {
+    group: "Clinical Operations",
+    items: [
+      { id: "donor", label: "Active Cases", subtitle: "Verified medical appeals & escrow funding", icon: HeartHandshake },
+      { id: "patient", label: "Submit Appeal", subtitle: "Create a new hospital-backed campaign", icon: Plus },
+      { id: "triage", label: "AI Triage", subtitle: "ICD-10 coding & cost estimation", icon: Sparkles },
+    ],
+  },
+  {
+    group: "Governance & Settlement",
+    items: [
+      { id: "admin", label: "Verification Hub", subtitle: "Hospital sign-off & ledger stream", icon: ShieldCheck },
+      { id: "receipts", label: "ERP & 80G Vault", subtitle: "Tax exemption certificates & hashes", icon: FileText },
+      { id: "leaderboard", label: "Donor Ledger", subtitle: "Top supporters & live contributions", icon: Trophy },
+    ],
+  },
+  {
+    group: "Emergency Logistics",
+    items: [
+      { id: "ambulance", label: "Ambulance Dispatch", subtitle: "Live GPS telemetry & hospital routing", icon: AmbulanceIcon },
+    ],
+  },
 ];
+
+const ALL_TABS = NAV_GROUPS.flatMap((g) => g.items);
 
 export default function DashboardPage() {
   const [activeTab, setActiveTab] = useState<TabId>("donor");
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: "success" | "error" | "info" } | null>(null);
 
   const showToast = useCallback((message: string, type: "success" | "error" | "info" = "info") => {
@@ -898,8 +920,10 @@ export default function DashboardPage() {
     .map(([name, amount]) => ({ name, amount }))
     .sort((a, b) => b.amount - a.amount);
 
+  const activeTabMeta = ALL_TABS.find((t) => t.id === activeTab) || ALL_TABS[0];
+
   return (
-    <div className="min-h-screen bg-[#FAF9F6] text-[#111827] antialiased font-sans pb-16">
+    <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] antialiased font-sans flex">
       {/* Non-blocking Toast Banner */}
       <AnimatePresence>
         {toast && (
@@ -910,12 +934,13 @@ export default function DashboardPage() {
             className="fixed top-20 right-6 z-50 max-w-sm"
           >
             <div
-              className={`rounded-xl border px-4 py-3 shadow-lg flex items-center gap-3 text-xs font-medium backdrop-blur-md ${toast.type === "success"
+              className={`rounded-xl border px-4 py-3 shadow-lg flex items-center gap-3 text-xs font-medium backdrop-blur-md ${
+                toast.type === "success"
                   ? "bg-[#ECFDF5]/95 border-[#A7F3D0] text-[#065F46]"
                   : toast.type === "error"
-                    ? "bg-rose-50/95 border-rose-200 text-rose-800"
-                    : "bg-white/95 border-[#E5E7EB] text-[#111827]"
-                }`}
+                  ? "bg-rose-50/95 border-rose-200 text-rose-800"
+                  : "bg-white/95 border-[#E2E8F0] text-[#0F172A]"
+              }`}
             >
               {toast.type === "success" ? (
                 <CheckCircle2 className="w-4 h-4 shrink-0 text-[#059669]" />
@@ -937,136 +962,188 @@ export default function DashboardPage() {
         )}
       </AnimatePresence>
 
-      {/* Clinical Console Header */}
-      <header className="sticky top-0 z-40 w-full bg-[#FAF9F6]/90 backdrop-blur-md border-b border-[#E5E7EB]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
-          <Link href="/" className="flex items-center gap-2.5 shrink-0">
-            <svg className="w-8 h-8" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-              <rect width="32" height="32" rx="8" fill="#0F766E" />
-              <path d="M16 7.5V24.5M7.5 16H24.5" stroke="#FFFFFF" strokeWidth="2.5" strokeLinecap="round" />
-              <circle cx="16" cy="16" r="3.5" fill="#0F766E" stroke="#A7F3D0" strokeWidth="1.5" />
+      {/* Desktop Persistent Sidebar */}
+      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white border-r border-[#E2E8F0] z-30">
+        <div className="h-16 px-5 flex items-center border-b border-[#E2E8F0]">
+          <Link href="/" className="flex items-center gap-2.5">
+            <svg className="w-7 h-7" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+              <rect width="32" height="32" rx="7" fill="#0F766E" />
+              <path d="M16 8V24M8 16H24" stroke="#FFFFFF" strokeWidth="2.5" strokeLinecap="round" />
             </svg>
-            <div className="hidden sm:block">
-              <h1 className="text-base font-bold tracking-tight text-[#111827] leading-none">
-                MediTrust
-              </h1>
-              <span className="text-[10px] font-mono uppercase tracking-widest text-[#6B7280] block mt-0.5">
-                Clinical Console
-              </span>
-            </div>
+            <span className="text-base font-bold tracking-tight text-[#0F172A]">MediTrust</span>
           </Link>
+        </div>
 
-          {/* Segmented Navigation with Framer Motion layoutId */}
-          <nav className="flex items-center gap-1 bg-[#F3F1EC] p-1 rounded-xl border border-[#E5E7EB] overflow-x-auto max-w-full">
-            {NAV_TABS.map((tab) => {
-              const Icon = tab.icon;
-              const isActive = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`relative flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${isActive ? "text-[#111827]" : "text-[#6B7280] hover:text-[#111827]"
+        <nav className="flex-1 px-3 py-5 space-y-6 overflow-y-auto">
+          {NAV_GROUPS.map((group) => (
+            <div key={group.group} className="space-y-1">
+              <span className="px-3 text-[10px] font-mono font-semibold uppercase tracking-wider text-[#64748B] block mb-2">
+                {group.group}
+              </span>
+              {group.items.map((tab) => {
+                const Icon = tab.icon;
+                const isActive = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors cursor-pointer ${
+                      isActive
+                        ? "bg-[#F0FDFA] text-[#0F766E] font-semibold"
+                        : "text-[#475569] hover:bg-[#F8FAFC] hover:text-[#0F172A]"
                     }`}
+                  >
+                    <Icon className={`w-4 h-4 shrink-0 ${isActive ? "text-[#0F766E]" : "text-[#64748B]"}`} />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </nav>
+
+        <div className="p-4 border-t border-[#E2E8F0] space-y-1.5 text-xs">
+          <Link
+            href="/"
+            className="block px-3 py-2 rounded-lg text-[#475569] hover:bg-[#F8FAFC] hover:text-[#0F172A] font-medium transition-colors"
+          >
+            Back to Overview
+          </Link>
+          <Link
+            href="/login"
+            className="block px-3 py-2 rounded-lg text-[#475569] hover:bg-[#F8FAFC] hover:text-[#0F172A] font-medium transition-colors"
+          >
+            Portal Sign In
+          </Link>
+        </div>
+      </aside>
+
+      {/* Mobile Sidebar Drawer */}
+      <AnimatePresence>
+        {sidebarOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 lg:hidden bg-[#0F172A]/40 backdrop-blur-xs flex"
+          >
+            <motion.aside
+              initial={{ x: -260 }}
+              animate={{ x: 0 }}
+              exit={{ x: -260 }}
+              transition={{ duration: 0.2 }}
+              className="w-64 bg-white h-full border-r border-[#E2E8F0] flex flex-col"
+            >
+              <div className="h-16 px-5 flex items-center justify-between border-b border-[#E2E8F0]">
+                <span className="text-base font-bold tracking-tight text-[#0F172A]">MediTrust</span>
+                <button
+                  type="button"
+                  onClick={() => setSidebarOpen(false)}
+                  className="p-1.5 rounded-lg text-[#64748B] hover:text-[#0F172A] cursor-pointer"
                 >
-                  {isActive && (
-                    <motion.span
-                      layoutId="dashboardActiveTab"
-                      transition={{ type: "spring", stiffness: 380, damping: 30 }}
-                      className="absolute inset-0 bg-white rounded-lg shadow-2xs border border-[#E5E7EB]/80"
-                    />
-                  )}
-                  <Icon className={`w-3.5 h-3.5 relative z-10 ${isActive ? "text-[#0F766E]" : ""}`} />
-                  <span className="relative z-10">{tab.label}</span>
+                  <X className="w-4 h-4" />
                 </button>
-              );
-            })}
-          </nav>
+              </div>
+              <nav className="flex-1 px-3 py-5 space-y-6 overflow-y-auto">
+                {NAV_GROUPS.map((group) => (
+                  <div key={group.group} className="space-y-1">
+                    <span className="px-3 text-[10px] font-mono font-semibold uppercase tracking-wider text-[#64748B] block mb-2">
+                      {group.group}
+                    </span>
+                    {group.items.map((tab) => {
+                      const Icon = tab.icon;
+                      const isActive = activeTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => {
+                            setActiveTab(tab.id);
+                            setSidebarOpen(false);
+                          }}
+                          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors cursor-pointer ${
+                            isActive
+                              ? "bg-[#F0FDFA] text-[#0F766E] font-semibold"
+                              : "text-[#475569] hover:bg-[#F8FAFC] hover:text-[#0F172A]"
+                          }`}
+                        >
+                          <Icon className={`w-4 h-4 shrink-0 ${isActive ? "text-[#0F766E]" : "text-[#64748B]"}`} />
+                          <span>{tab.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ))}
+              </nav>
+            </motion.aside>
+            <div className="flex-1" onClick={() => setSidebarOpen(false)} />
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Main Workspace Column */}
+      <div className="flex-1 lg:pl-64 flex flex-col min-h-screen">
+        {/* Top Workspace Header */}
+        <header className="sticky top-0 z-30 h-16 bg-white/95 backdrop-blur-md border-b border-[#E2E8F0] px-4 sm:px-8 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(true)}
+              aria-label="Open navigation"
+              className="lg:hidden p-2 rounded-lg border border-[#E2E8F0] text-[#0F172A] cursor-pointer"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+            <div className="min-w-0">
+              <h1 className="text-sm sm:text-base font-bold text-[#0F172A] truncate">{activeTabMeta.label}</h1>
+              <p className="text-[11px] text-[#64748B] hidden sm:block truncate">{activeTabMeta.subtitle}</p>
+            </div>
+          </div>
 
           <div className="shrink-0">
-            <ConnectButton label="Wallet" accountStatus={{ smallScreen: "avatar", largeScreen: "full" }} chainStatus={{ smallScreen: "icon", largeScreen: "full" }} showBalance={{ smallScreen: false, largeScreen: true }} />
+            <ConnectButton label="Connect Wallet" accountStatus={{ smallScreen: "avatar", largeScreen: "full" }} chainStatus={{ smallScreen: "icon", largeScreen: "full" }} showBalance={{ smallScreen: false, largeScreen: true }} />
           </div>
-        </div>
-      </header>
+        </header>
 
-      {/* Main Container */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-8 space-y-8">
-        {/* Platform Statistics */}
-        <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="surface-card rounded-2xl p-5">
-            <span className="text-[11px] font-mono uppercase tracking-wider text-[#6B7280] block">
-              Total Funds Raised
-            </span>
-            <div className="flex items-baseline justify-between mt-2">
-              <span className="text-2xl font-bold text-[#111827] tabular-nums">
-                ₹{totalRaised.toLocaleString()}
-              </span>
-              <span className="text-[11px] text-[#059669] font-medium">Escrow Locked</span>
+        {/* Main Workspace Container */}
+        <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-8 py-8 space-y-8">
+          {/* Clean KPI Strip */}
+          <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="surface-card rounded-xl p-4 sm:p-5">
+              <span className="text-[11px] font-medium text-[#64748B] block">Total Escrowed</span>
+              <div className="flex items-baseline justify-between mt-1.5">
+                <span className="text-xl sm:text-2xl font-bold text-[#0F172A] tabular-nums">
+                  ₹{totalRaised.toLocaleString()}
+                </span>
+                <span className="text-[11px] font-mono text-[#0F766E]">{fundingProgress}%</span>
+              </div>
             </div>
-            <div className="w-full bg-[#F3F1EC] h-1.5 rounded-full mt-3 overflow-hidden">
-              <motion.div
-                initial={{ width: 0 }}
-                animate={{ width: `${fundingProgress}%` }}
-                transition={{ duration: 0.8, ease: [0.22, 1, 0.36, 1] }}
-                className="bg-[#0F766E] h-full rounded-full"
-              />
-            </div>
-          </div>
 
-          <div className="surface-card rounded-2xl p-5">
-            <span className="text-[11px] font-mono uppercase tracking-wider text-[#6B7280] block">
-              Verified Cases
-            </span>
-            <div className="flex items-baseline justify-between mt-2">
-              <span className="text-2xl font-bold text-[#111827] tabular-nums">{totalVerified}</span>
-              <span className="text-[11px] text-[#0F766E] font-medium">Hospital Signed</span>
+            <div className="surface-card rounded-xl p-4 sm:p-5">
+              <span className="text-[11px] font-medium text-[#64748B] block">Verified Cases</span>
+              <div className="flex items-baseline justify-between mt-1.5">
+                <span className="text-xl sm:text-2xl font-bold text-[#0F172A] tabular-nums">{totalVerified}</span>
+                <span className="text-[11px] text-[#059669] font-medium">Hospital Signed</span>
+              </div>
             </div>
-            <div className="w-full bg-[#F3F1EC] h-1.5 rounded-full mt-3 overflow-hidden">
-              <motion.div
-                initial={{ width: 0 }}
-                animate={{ width: `${verifiedProgress}%` }}
-                transition={{ duration: 0.8, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
-                className="bg-[#059669] h-full rounded-full"
-              />
-            </div>
-          </div>
 
-          <div className="surface-card rounded-2xl p-5">
-            <span className="text-[11px] font-mono uppercase tracking-wider text-[#6B7280] block">
-              Active Supporters
-            </span>
-            <div className="flex items-baseline justify-between mt-2">
-              <span className="text-2xl font-bold text-[#111827] tabular-nums">{uniqueDonorsCount}</span>
-              <span className="text-[11px] text-[#6B7280] font-medium">Verified Donors</span>
+            <div className="surface-card rounded-xl p-4 sm:p-5">
+              <span className="text-[11px] font-medium text-[#64748B] block">Active Supporters</span>
+              <div className="flex items-baseline justify-between mt-1.5">
+                <span className="text-xl sm:text-2xl font-bold text-[#0F172A] tabular-nums">{uniqueDonorsCount}</span>
+                <span className="text-[11px] text-[#64748B] font-medium">Verified</span>
+              </div>
             </div>
-            <div className="w-full bg-[#F3F1EC] h-1.5 rounded-full mt-3 overflow-hidden">
-              <motion.div
-                initial={{ width: 0 }}
-                animate={{ width: `${supporterProgress}%` }}
-                transition={{ duration: 0.8, delay: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                className="bg-[#0284C7] h-full rounded-full"
-              />
-            </div>
-          </div>
 
-          <div className="surface-card rounded-2xl p-5 bg-[#F0FDFA]/50">
-            <span className="text-[11px] font-mono uppercase tracking-wider text-[#0F766E] block">
-              Platform Trust Index
-            </span>
-            <div className="flex items-baseline justify-between mt-2">
-              <span className="text-2xl font-bold text-[#111827] tabular-nums">{averageTrust}%</span>
-              <span className="text-[11px] text-[#059669] font-medium">AI Audited</span>
+            <div className="surface-card rounded-xl p-4 sm:p-5">
+              <span className="text-[11px] font-medium text-[#64748B] block">Avg. Trust Index</span>
+              <div className="flex items-baseline justify-between mt-1.5">
+                <span className="text-xl sm:text-2xl font-bold text-[#0F172A] tabular-nums">{averageTrust}%</span>
+                <span className="text-[11px] text-[#059669] font-medium">AI Audited</span>
+              </div>
             </div>
-            <div className="w-full bg-[#E5E7EB] h-1.5 rounded-full mt-3 overflow-hidden">
-              <motion.div
-                initial={{ width: 0 }}
-                animate={{ width: `${averageTrust}%` }}
-                transition={{ duration: 0.8, delay: 0.24, ease: [0.22, 1, 0.36, 1] }}
-                className="bg-[#0F766E] h-full rounded-full"
-              />
-            </div>
-          </div>
-        </section>
+          </section>
 
         <AnimatePresence mode="wait">
           {/* TAB 1: DONOR (BROWSE CASES) */}
@@ -3267,17 +3344,18 @@ export default function DashboardPage() {
       </AnimatePresence>
 
       {/* Console Footer */}
-      <footer className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-14 pt-6 border-t border-[#E5E7EB] flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#6B7280]">
+      <footer className="max-w-6xl w-full mx-auto px-4 sm:px-8 py-6 border-t border-[#E2E8F0] flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#64748B]">
         <p>&copy; {new Date().getFullYear()} MediTrust Clinical Console &middot; 3-Tranche Medical Escrow</p>
         <div className="flex items-center gap-5">
-          <Link href="/" className="hover:text-[#111827] transition-colors">
+          <Link href="/" className="hover:text-[#0F172A] transition-colors">
             Overview
           </Link>
-          <Link href="/login" className="hover:text-[#111827] transition-colors">
+          <Link href="/login" className="hover:text-[#0F172A] transition-colors">
             Portal Sign In
           </Link>
         </div>
       </footer>
+      </div>
     </div>
   );
 }
