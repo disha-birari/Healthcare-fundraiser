@@ -3,12 +3,12 @@ import { getAuth } from 'firebase/auth';
 import { getFirestore, enableIndexedDbPersistence } from 'firebase/firestore';
 
 const firebaseConfig = {
-  apiKey: "AIzaSyASJxGED6W5rzhhhZTGpbagj8vl-QSGoOM",
-  authDomain: "disha21.firebaseapp.com",
-  projectId: "disha21",
-  storageBucket: "disha21.firebasestorage.app",
-  messagingSenderId: "201383521403",
-  appId: "1:201383521403:web:1659ebe617f9dd82f9c6de"
+  apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY || "AIzaSyASJxGED6W5rzhhhZTGpbagj8vl-QSGoOM",
+  authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN || "disha21.firebaseapp.com",
+  projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || "disha21",
+  storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET || "disha21.firebasestorage.app",
+  messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID || "201383521403",
+  appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID || "1:201383521403:web:1659ebe617f9dd82f9c6de",
 };
 
 // Ensure Firebase is only initialized once
@@ -30,4 +30,3 @@ if (typeof window !== 'undefined') {
     // Ignore duplicate initialization errors
   }
 }
-

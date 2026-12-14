@@ -6,7 +6,7 @@ import { hardhat, sepolia } from 'wagmi/chains';
 import { parseEther } from 'viem';
 import MediTrustABI from '@/lib/abi/MediTrustABI.json';
 import { ConnectButton } from '@rainbow-me/rainbowkit';
-import { MEDITRUST_CONTRACT_ADDRESS, getEtherscanTxUrl } from '@/lib/web3Config';
+import { MEDITRUST_CONTRACT_ADDRESS, INR_TO_ETH_RATE, getEtherscanTxUrl } from '@/lib/web3Config';
 import { Wallet, Lock, ArrowUpRight, AlertTriangle, CheckCircle2, Clock } from 'lucide-react';
 
 interface DonateOnChainProps {
@@ -21,8 +21,8 @@ export default function DonateOnChain({ campaignId, onSuccess, donationAmountInI
   const chainId = useChainId();
   const { switchChain } = useSwitchChain();
 
-  // Convert INR to approximate ETH (1 ETH = ~₹300,000)
-  const inrToEthRate = 300000;
+  // Convert INR to approximate ETH using configured exchange rate
+  const inrToEthRate = INR_TO_ETH_RATE;
   const [customEthAmount, setCustomEthAmount] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const calculatedEth = Math.max(0.0001, donationAmountInInr / inrToEthRate).toFixed(4);

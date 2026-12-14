@@ -1,9 +1,18 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { motion } from 'framer-motion';
+import { collection, onSnapshot } from 'firebase/firestore';
+import { db } from '@/lib/firebase';
+import {
+  Campaign,
+  Donor,
+  calculateTrustScore,
+  defaultCampaigns,
+  defaultDonors,
+} from '@/lib/db';
 import {
   ShieldCheck,
   FileCheck2,
@@ -65,6 +74,51 @@ const TRUST_PILLARS = [
 ];
 
 export default function MediTrustLanding() {
+  const [campaigns, setCampaigns] = useState<Campaign[]>(defaultCampaigns);
+  const [donors, setDonors] = useState<Donor[]>(defaultDonors);
+
+  useEffect(() => {
+    const unsubCampaigns = onSnapshot(
+      collection(db, 'campaigns'),
+      (snap) => {
+        const list: Campaign[] = [];
+        snap.forEach((d) => list.push({ id: d.id, ...(d.data() as Omit<Campaign, 'id'>) }));
+        if (list.length > 0) setCampaigns(list);
+      },
+      () => {
+        // Fallback to default seed data if offline
+      }
+    );
+
+    const unsubDonors = onSnapshot(
+      collection(db, 'donors'),
+      (snap) => {
+        const list: Donor[] = [];
+        snap.forEach((d) => list.push({ id: d.id, ...(d.data() as Omit<Donor, 'id'>) }));
+        if (list.length > 0) setDonors(list);
+      },
+      () => {
+        // Fallback to default seed data if offline
+      }
+    );
+
+    return () => {
+      unsubCampaigns();
+      unsubDonors();
+    };
+  }, []);
+
+  const totalRaised = campaigns.reduce((acc, c) => acc + (c.raisedAmount || 0), 0);
+  const totalTarget = campaigns.reduce((acc, c) => acc + (c.targetAmount || 0), 0);
+  const totalVerified = campaigns.filter((c) => c.isHospitalVerified).length;
+  const verificationRate = campaigns.length > 0 ? Math.round((totalVerified / campaigns.length) * 100) : 0;
+  const averageTrust =
+    campaigns.length > 0
+      ? Math.round(campaigns.reduce((acc, c) => acc + (c.aiTrustScore || calculateTrustScore(c)), 0) / campaigns.length)
+      : 0;
+  const fundingProgress = totalTarget > 0 ? Math.min(100, Math.round((totalRaised / totalTarget) * 100)) : 0;
+  const uniqueDonorsCount = new Set(donors.map((d) => d.name.trim().toLowerCase())).size;
+
   return (
     <div className="min-h-screen bg-[#FAF9F6] text-[#111827] flex flex-col">
       {/* Header */}
@@ -176,7 +230,7 @@ export default function MediTrustLanding() {
 
                 <div className="grid grid-cols-3 gap-6 pt-6 border-t border-[#E5E7EB] max-w-lg">
                   <div>
-                    <div className="text-2xl font-bold text-[#111827] tabular-nums">94%</div>
+                    <div className="text-2xl font-bold text-[#111827] tabular-nums">{averageTrust}%</div>
                     <div className="text-xs text-[#6B7280] mt-0.5">Avg. AI Trust Index</div>
                   </div>
                   <div>
@@ -214,7 +268,7 @@ export default function MediTrustLanding() {
                     </div>
                     <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[#047857] text-[11px] font-semibold">
                       <CheckCircle2 className="w-3 h-3" />
-                      Active
+                      Live Registry
                     </span>
                   </div>
 
@@ -232,16 +286,18 @@ export default function MediTrustLanding() {
                     <div className="flex items-center justify-between text-xs">
                       <span className="text-[#6B7280] flex items-center gap-1.5">
                         <Building2 className="w-3.5 h-3.5 text-[#0F766E]" />
-                        Partner Hospital Verification
+                        Hospital Verified Cases
                       </span>
-                      <span className="font-semibold text-[#111827]">Signed</span>
+                      <span className="font-semibold text-[#111827] tabular-nums">
+                        {totalVerified} / {campaigns.length}
+                      </span>
                     </div>
                     <div className="flex items-center justify-between text-xs">
                       <span className="text-[#6B7280] flex items-center gap-1.5">
                         <FileCheck2 className="w-3.5 h-3.5 text-[#0F766E]" />
                         RAG Medical Claims Audit
                       </span>
-                      <span className="font-semibold text-[#059669]">94 / 100 Trust</span>
+                      <span className="font-semibold text-[#059669] tabular-nums">{averageTrust} / 100 Trust</span>
                     </div>
                     <div className="flex items-center justify-between text-xs">
                       <span className="text-[#6B7280] flex items-center gap-1.5">
@@ -298,12 +354,12 @@ export default function MediTrustLanding() {
         {/* Platform Metrics & Trust Pillars */}
         <section id="metrics" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-20">
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-            {/* Left 2 Columns: Metrics */}
+            {/* Left 2 Columns: Live Metrics */}
             <div className="lg:col-span-2 space-y-5">
               <div>
-                <h2 className="text-lg font-bold text-[#111827]">Platform Performance</h2>
+                <h2 className="text-lg font-bold text-[#111827]">Live Platform Metrics</h2>
                 <p className="text-xs text-[#6B7280] mt-0.5">
-                  Aggregated funding velocity and clinical verification coverage across partner hospitals.
+                  Real-time funding progress and hospital verification coverage from the active registry.
                 </p>
               </div>
 
@@ -311,48 +367,44 @@ export default function MediTrustLanding() {
                 <div className="surface-card rounded-2xl p-6 flex flex-col justify-between min-h-[190px]">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-medium text-[#6B7280]">Total Funds Escrowed</span>
-                    <span className="text-[11px] font-semibold text-[#0F766E] bg-[#F0FDFA] border border-[#99F6E4] px-2 py-0.5 rounded-full">
-                      +15% MoM
+                    <span className="text-[11px] font-semibold text-[#0F766E] bg-[#F0FDFA] border border-[#99F6E4] px-2 py-0.5 rounded-full tabular-nums">
+                      {fundingProgress}% of goal
                     </span>
                   </div>
-                  <div className="text-3xl font-bold text-[#111827] tabular-nums my-2">$4.8M</div>
-                  <div className="h-14 w-full">
-                    <svg className="w-full h-full" viewBox="0 0 200 60" preserveAspectRatio="none" aria-hidden="true">
-                      <defs>
-                        <linearGradient id="clinical-wave" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor="#0F766E" stopOpacity="0.18" />
-                          <stop offset="100%" stopColor="#0F766E" stopOpacity="0.0" />
-                        </linearGradient>
-                      </defs>
-                      <path d="M0,45 Q30,22 60,38 T120,18 T180,28 L200,12 L200,60 L0,60 Z" fill="url(#clinical-wave)" />
-                      <path d="M0,45 Q30,22 60,38 T120,18 T180,28 L200,12" fill="none" stroke="#0F766E" strokeWidth="2" strokeLinecap="round" />
-                    </svg>
+                  <div className="text-3xl font-bold text-[#111827] tabular-nums my-2">
+                    ₹{totalRaised.toLocaleString()}
+                  </div>
+                  <div className="w-full bg-[#F3F1EC] h-2 rounded-full overflow-hidden my-3">
+                    <div
+                      className="bg-[#0F766E] h-full rounded-full transition-all duration-500"
+                      style={{ width: `${fundingProgress}%` }}
+                    />
                   </div>
                   <div className="flex justify-between text-[11px] text-[#6B7280] pt-1">
-                    <span>12,500+ Verified Donors</span>
-                    <span>Zero diversion</span>
+                    <span className="tabular-nums">{uniqueDonorsCount} Active Donors</span>
+                    <span className="tabular-nums">Target: ₹{totalTarget.toLocaleString()}</span>
                   </div>
                 </div>
 
                 <div className="surface-card rounded-2xl p-6 flex flex-col justify-between min-h-[190px]">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-medium text-[#6B7280]">Milestone Completion Rate</span>
+                    <span className="text-xs font-medium text-[#6B7280]">Hospital Verification Rate</span>
                     <span className="text-[11px] font-semibold text-[#059669] bg-[#ECFDF5] border border-[#A7F3D0] px-2 py-0.5 rounded-full">
                       Audited
                     </span>
                   </div>
-                  <div className="text-3xl font-bold text-[#111827] tabular-nums my-2">91.4%</div>
-                  <div className="h-14 w-full">
-                    <svg className="w-full h-full text-[#E5E7EB]" viewBox="0 0 200 60" preserveAspectRatio="none" aria-hidden="true">
-                      <line x1="0" y1="15" x2="200" y2="15" stroke="currentColor" strokeWidth="1" strokeDasharray="3,3" />
-                      <line x1="0" y1="35" x2="200" y2="35" stroke="currentColor" strokeWidth="1" strokeDasharray="3,3" />
-                      <path d="M0,48 L40,42 L80,34 L120,22 L160,24 L200,14" fill="none" stroke="#059669" strokeWidth="2" strokeLinecap="round" />
-                      <circle cx="200" cy="14" r="3" fill="#059669" />
-                    </svg>
+                  <div className="text-3xl font-bold text-[#111827] tabular-nums my-2">
+                    {verificationRate}%
+                  </div>
+                  <div className="w-full bg-[#F3F1EC] h-2 rounded-full overflow-hidden my-3">
+                    <div
+                      className="bg-[#059669] h-full rounded-full transition-all duration-500"
+                      style={{ width: `${verificationRate}%` }}
+                    />
                   </div>
                   <div className="flex justify-between text-[11px] text-[#6B7280] pt-1">
-                    <span>8,310 Funded Treatments</span>
-                    <span>1,420 Active Cases</span>
+                    <span className="tabular-nums">{totalVerified} Verified Appeals</span>
+                    <span className="tabular-nums">{campaigns.length} Active Cases</span>
                   </div>
                 </div>
               </div>
