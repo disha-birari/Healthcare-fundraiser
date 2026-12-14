@@ -37,6 +37,7 @@ import {
   Loader2,
   Navigation,
   Menu,
+  Layers,
 } from "lucide-react";
 import {
   Campaign,
@@ -44,6 +45,7 @@ import {
   ActivityLog,
   MedicalReceipt,
   HospitalNode,
+  CSRPool,
   calculateUrgencyScore,
   getUrgencyCategory,
   calculateTrustScore,
@@ -100,7 +102,7 @@ function getDistanceFromLatLonInKm(lat1: number, lon1: number, lat2: number, lon
   return R * c;
 }
 
-type TabId = "donor" | "patient" | "admin" | "leaderboard" | "ambulance" | "receipts" | "triage";
+type TabId = "donor" | "patient" | "admin" | "leaderboard" | "ambulance" | "receipts" | "triage" | "csr";
 
 const NAV_GROUPS: {
   group: string;
@@ -118,6 +120,7 @@ const NAV_GROUPS: {
       group: "Governance & Settlement",
       items: [
         { id: "admin", label: "Verification Hub", subtitle: "Hospital sign-off & ledger stream", icon: ShieldCheck },
+        { id: "csr", label: "CSR Matching Pools", subtitle: "Corporate 1:1 & 2:1 matching funds", icon: Layers },
         { id: "receipts", label: "ERP & 80G Vault", subtitle: "Tax exemption certificates & hashes", icon: FileText },
         { id: "leaderboard", label: "Donor Ledger", subtitle: "Top supporters & live contributions", icon: Trophy },
       ],
@@ -166,6 +169,26 @@ export default function DashboardPage() {
   const [donors, setDonors] = useState<Donor[]>([]);
   const [logs, setLogs] = useState<ActivityLog[]>([]);
   const [receipts, setReceipts] = useState<MedicalReceipt[]>([]);
+  const [csrPools, setCsrPools] = useState<CSRPool[]>([]);
+  const [csrSponsorName, setCsrSponsorName] = useState("");
+  const [csrTitle, setCsrTitle] = useState("");
+  const [csrFocusDisease, setCsrFocusDisease] = useState("All");
+  const [csrMatchRatio, setCsrMatchRatio] = useState<number>(1);
+  const [csrTotalBudget, setCsrTotalBudget] = useState<number>(100000);
+  const [notifications, setNotifications] = useState<
+    {
+      id?: string;
+      type?: string;
+      deliveryChannel?: string;
+      emailStatus?: string;
+      deliveryStatus?: string;
+      donorEmail?: string;
+      patientPhone?: string;
+      thankYouMessage?: string;
+      alertMessage?: string;
+      timestamp: string;
+    }[]
+  >([]);
   const [selectedReceipt, setSelectedReceipt] = useState<MedicalReceipt | null>(null);
   const [isSeeding, setIsSeeding] = useState(false);
 
@@ -192,6 +215,7 @@ export default function DashboardPage() {
 
   // Patient Campaign Form Fields State
   const [patientName, setPatientName] = useState("");
+  const [patientPhone, setPatientPhone] = useState("");
   const [title, setTitle] = useState("");
   const [disease, setDisease] = useState("");
   const [hospitalName, setHospitalName] = useState("");
@@ -230,9 +254,11 @@ export default function DashboardPage() {
   const [cardCvv, setCardCvv] = useState("");
   const [cardHolder, setCardHolder] = useState("");
   const [latestTxHash, setLatestTxHash] = useState("");
+  const [latestReceiptId, setLatestReceiptId] = useState("");
   const [isReceiptView, setIsReceiptView] = useState(false);
   const [liveGpsWatchId, setLiveGpsWatchId] = useState<number | null>(null);
   const [isCallingId, setIsCallingId] = useState<string | null>(null);
+  const [dispatchPatientPhone, setDispatchPatientPhone] = useState("");
 
   // Hospital Cost Breakdown & Surgery Status (synced to selected campaign in Firestore)
   const [adminCampaignId, setAdminCampaignId] = useState<string>("");
@@ -331,6 +357,41 @@ export default function DashboardPage() {
       }
     );
 
+    const unsubscribeNotifications = onSnapshot(
+      query(collection(db, "notifications"), orderBy("timestamp", "desc")),
+      (snapshot) => {
+        const list = snapshot.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as {
+            type?: string;
+            deliveryChannel?: string;
+            emailStatus?: string;
+            deliveryStatus?: string;
+            donorEmail?: string;
+            patientPhone?: string;
+            thankYouMessage?: string;
+            alertMessage?: string;
+            timestamp: string;
+          }),
+        }));
+        setNotifications(list.slice(0, 25));
+      },
+      () => {
+        setNotifications([]);
+      }
+    );
+
+    const unsubscribeCsrPools = onSnapshot(
+      query(collection(db, "csr_pools"), orderBy("createdAt", "desc")),
+      (snapshot) => {
+        const list = snapshot.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CSRPool, "id">) }));
+        setCsrPools(list);
+      },
+      () => {
+        setCsrPools([]);
+      }
+    );
+
     return () => {
       unsubscribeCampaigns();
       unsubscribeDonors();
@@ -338,6 +399,8 @@ export default function DashboardPage() {
       unsubscribeAmbulances();
       unsubscribeHospitals();
       unsubscribeReceipts();
+      unsubscribeNotifications();
+      unsubscribeCsrPools();
     };
   }, []);
 
@@ -548,6 +611,7 @@ export default function DashboardPage() {
 
     const newCampaign: Campaign & { ipfsUrl?: string; ipfsCid?: string } = {
       patientName,
+      patientPhone: patientPhone.trim(),
       title,
       disease,
       hospitalName,
@@ -574,6 +638,7 @@ export default function DashboardPage() {
       });
 
       setPatientName("");
+      setPatientPhone("");
       setTitle("");
       setDisease("");
       setHospitalName("");
@@ -604,6 +669,7 @@ export default function DashboardPage() {
     setCardCvv("");
     setCardHolder("");
     setLatestTxHash("");
+    setLatestReceiptId("");
     setIsReceiptView(false);
     setPaymentMethod("razorpay");
     setIsPaymentModalOpen(true);
@@ -658,13 +724,78 @@ export default function DashboardPage() {
     });
   };
 
+  const findMatchingPool = useCallback(
+    (campaign: AuditedCampaign | null): CSRPool | null => {
+      if (!campaign) return null;
+      const diseaseLower = (campaign.disease || "").toLowerCase();
+      return (
+        csrPools.find((p) => {
+          if (!p.active || p.remainingBudget <= 0) return false;
+          const focus = (p.focusDisease || "All").trim().toLowerCase();
+          return focus === "all" || diseaseLower.includes(focus);
+        }) || null
+      );
+    },
+    [csrPools]
+  );
+
+  const createCsrPool = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!csrSponsorName.trim() || !csrTitle.trim() || csrTotalBudget <= 0) {
+      showToast("Enter sponsor name, pool title, and a valid budget.", "error");
+      return;
+    }
+    try {
+      const poolData: Omit<CSRPool, "id"> = {
+        sponsorName: csrSponsorName.trim(),
+        title: csrTitle.trim(),
+        focusDisease: csrFocusDisease.trim() || "All",
+        matchRatio: csrMatchRatio,
+        totalBudget: csrTotalBudget,
+        remainingBudget: csrTotalBudget,
+        active: true,
+        createdAt: new Date().toISOString(),
+      };
+      await addDoc(collection(db, "csr_pools"), poolData);
+      await addDoc(collection(db, "logs"), {
+        type: "creation",
+        message: `CSR MATCHING POOL CREATED: ${poolData.sponsorName} launched "${poolData.title}" (${poolData.matchRatio}:1 up to ₹${poolData.totalBudget.toLocaleString()}).`,
+        timestamp: new Date().toISOString(),
+      });
+      setCsrSponsorName("");
+      setCsrTitle("");
+      setCsrFocusDisease("All");
+      setCsrMatchRatio(1);
+      setCsrTotalBudget(100000);
+      showToast("Corporate CSR Matching Pool created in Firestore.", "success");
+    } catch (err) {
+      console.error("Failed to create CSR pool:", err);
+      showToast("Could not create CSR pool.", "error");
+    }
+  };
+
+  const toggleCsrPool = async (pool: CSRPool) => {
+    if (!pool.id) return;
+    try {
+      await updateDoc(doc(db, "csr_pools", pool.id), { active: !pool.active });
+      showToast(`CSR Pool ${!pool.active ? "activated" : "paused"}.`, "success");
+    } catch {
+      showToast("Failed to update CSR pool status.", "error");
+    }
+  };
+
   const recordCompletedDonation = async (
     txRef: string,
     channel: "upi" | "card" | "blockchain",
     channelLabel: string
   ) => {
     if (!selectedCampaign) return;
-    const newRaisedAmount = Math.min(selectedCampaign.targetAmount, selectedCampaign.raisedAmount + donationAmount);
+    const activePool = findMatchingPool(selectedCampaign);
+    const matchedAmount = activePool
+      ? Math.min(activePool.remainingBudget, Math.round(donationAmount * activePool.matchRatio))
+      : 0;
+    const totalContribution = donationAmount + matchedAmount;
+    const newRaisedAmount = Math.min(selectedCampaign.targetAmount, selectedCampaign.raisedAmount + totalContribution);
 
     setCampaigns((prev) =>
       prev.map((c) => (c.id === selectedCampaign.id ? { ...c, raisedAmount: newRaisedAmount } : c))
@@ -673,6 +804,18 @@ export default function DashboardPage() {
 
     if (selectedCampaign.id) {
       await updateDoc(doc(db, "campaigns", selectedCampaign.id), { raisedAmount: newRaisedAmount }).catch(() => null);
+    }
+
+    if (activePool?.id && matchedAmount > 0) {
+      const nextRemaining = Math.max(0, activePool.remainingBudget - matchedAmount);
+      await updateDoc(doc(db, "csr_pools", activePool.id), {
+        remainingBudget: nextRemaining,
+      }).catch(() => null);
+      await addDoc(collection(db, "logs"), {
+        type: "donation",
+        message: `CSR MATCH APPLIED: ${activePool.sponsorName} matched ₹${matchedAmount.toLocaleString()} (${activePool.matchRatio}:1) for ${selectedCampaign.patientName}!`,
+        timestamp: new Date().toISOString(),
+      }).catch(() => null);
     }
 
     await addDoc(collection(db, "donors"), {
@@ -717,6 +860,7 @@ export default function DashboardPage() {
     await addDoc(collection(db, "receipts"), newReceipt).catch(() => null);
 
     setLatestTxHash(txRef);
+    setLatestReceiptId(receiptId);
     await sendDonorThankYou({
       donorName: donorName || "Supporter",
       donorEmail,
@@ -728,6 +872,21 @@ export default function DashboardPage() {
       paymentMethod: channelLabel,
       taxExemptionCode,
     });
+
+    if (selectedCampaign.patientPhone) {
+      fetch("/api/notify-patient", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          eventType: "donation",
+          patientName: selectedCampaign.patientName,
+          patientPhone: selectedCampaign.patientPhone,
+          donorName: donorName || "A supporter",
+          amountInr: donationAmount,
+          hospitalName: selectedCampaign.hospitalName,
+        }),
+      }).catch(() => null);
+    }
   };
 
   const processRazorpayDonation = async () => {
@@ -1018,6 +1177,28 @@ export default function DashboardPage() {
       message: `Emergency Ambulance ${targetAmb.vehicleNumber} dispatched to ${targetHosp.name}. GPS beacon initialized.`,
       timestamp: new Date().toISOString(),
     });
+
+    if (dispatchPatientPhone.trim()) {
+      fetch("/api/notify-patient", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          eventType: "ambulance_dispatch",
+          patientPhone: dispatchPatientPhone.trim(),
+          ambulanceVehicle: targetAmb.vehicleNumber,
+          driverName: targetAmb.driverName,
+          driverPhone: targetAmb.driverPhone,
+          hospitalName: targetHosp.name,
+        }),
+      })
+        .then((r) => r.json())
+        .then((d) => {
+          if (d?.deliveryStatus === "sent") {
+            showToast(`Instant ${d.deliveryChannel} alert sent to patient.`, "success");
+          }
+        })
+        .catch(() => null);
+    }
 
     const startLat = targetAmb.lat || 19.0760;
     const startLng = targetAmb.lng || 72.8777;
@@ -1752,6 +1933,19 @@ export default function DashboardPage() {
 
                       <div>
                         <label className="text-xs font-semibold text-[#4B5563] block mb-1.5">
+                          Patient Phone (WhatsApp / SMS Alerts, Optional)
+                        </label>
+                        <input
+                          type="tel"
+                          placeholder="e.g. +919876543210"
+                          value={patientPhone}
+                          onChange={(e) => setPatientPhone(e.target.value)}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-xs font-semibold text-[#4B5563] block mb-1.5">
                           Medical Diagnosis
                         </label>
                         <input
@@ -2271,6 +2465,64 @@ export default function DashboardPage() {
                     })}
                   </div>
                 </div>
+
+                {/* Real-Time WhatsApp / SMS / Email Alerts Feed */}
+                <div className="surface-card p-6 rounded-2xl space-y-4">
+                  <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
+                    <div>
+                      <h3 className="text-sm font-bold text-[#0F172A]">Instant Alerts &amp; Notifications Log</h3>
+                      <p className="text-[11px] text-[#64748B]">
+                        Live WhatsApp Cloud API, Twilio SMS, donor thank-you emails, and milestone updates.
+                      </p>
+                    </div>
+                    <span className="text-[11px] font-mono text-[#0F766E] bg-[#F0FDFA] border border-[#CCFBF1] px-2.5 py-1 rounded-full">
+                      {notifications.length} Events
+                    </span>
+                  </div>
+
+                  {notifications.length === 0 ? (
+                    <p className="text-xs text-[#64748B] py-4 text-center">
+                      No instant alerts dispatched yet. Complete a donation, release a milestone, or dispatch an ambulance to see live events.
+                    </p>
+                  ) : (
+                    <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
+                      {notifications.map((n) => (
+                        <div
+                          key={n.id}
+                          className="p-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="space-y-0.5">
+                            <div className="flex items-center gap-2">
+                              <span className="text-[10px] font-mono font-semibold uppercase px-2 py-0.5 rounded bg-white border border-[#E2E8F0] text-[#0F766E]">
+                                {n.deliveryChannel || n.type || "alert"}
+                              </span>
+                              <span className="text-[11px] font-mono text-[#64748B]">
+                                {n.patientPhone || n.donorEmail || ""}
+                              </span>
+                            </div>
+                            <p className="text-[#0F172A] leading-snug">
+                              {n.alertMessage || n.thankYouMessage}
+                            </p>
+                          </div>
+                          <div className="text-right shrink-0 space-y-0.5">
+                            <span
+                              className={`text-[10px] font-mono font-semibold uppercase block ${
+                                (n.deliveryStatus || n.emailStatus) === "sent"
+                                  ? "text-[#059669]"
+                                  : "text-[#64748B]"
+                              }`}
+                            >
+                              {n.deliveryStatus || n.emailStatus || "logged"}
+                            </span>
+                            <span className="text-[10px] text-[#94A3B8] font-mono block">
+                              {new Date(n.timestamp).toLocaleTimeString()}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </motion.section>
             )}
 
@@ -2511,6 +2763,13 @@ export default function DashboardPage() {
                         })()}
 
                         <div className="space-y-2">
+                          <input
+                            type="tel"
+                            placeholder="Patient phone for SMS/WhatsApp alert (optional)"
+                            value={dispatchPatientPhone}
+                            onChange={(e) => setDispatchPatientPhone(e.target.value)}
+                            className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] text-xs font-mono focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                          />
                           {isSimulating ? (
                             <button
                               type="button"
@@ -3095,6 +3354,171 @@ export default function DashboardPage() {
                 </div>
               </motion.section>
             )}
+
+            {/* TAB 8: CORPORATE CSR MATCHING POOLS */}
+            {activeTab === "csr" && (
+              <motion.section
+                key="csr"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.2 }}
+                className="grid grid-cols-1 lg:grid-cols-3 gap-6"
+              >
+                <form onSubmit={createCsrPool} className="surface-card p-6 rounded-2xl space-y-4 h-fit">
+                  <div>
+                    <h2 className="text-base font-bold text-[#0F172A]">Create CSR Matching Pool</h2>
+                    <p className="text-xs text-[#64748B] mt-0.5">
+                      Sponsor 1:1 or 2:1 matching funds so donor impact is multiplied automatically at checkout.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] font-semibold text-[#475569] block mb-1">Corporate Sponsor Name</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Tata Trusts Healthcare CSR"
+                      value={csrSponsorName}
+                      onChange={(e) => setCsrSponsorName(e.target.value)}
+                      required
+                      className="w-full px-3.5 py-2 rounded-xl border border-[#E2E8F0] text-xs focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] font-semibold text-[#475569] block mb-1">Pool Title</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Match 1:1 up to ₹1,00,000 for Pediatric Oncology"
+                      value={csrTitle}
+                      onChange={(e) => setCsrTitle(e.target.value)}
+                      required
+                      className="w-full px-3.5 py-2 rounded-xl border border-[#E2E8F0] text-xs focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] font-semibold text-[#475569] block mb-1">
+                      Disease Focus (or &quot;All&quot;)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. All, Leukemia, Cardiac, Spinal"
+                      value={csrFocusDisease}
+                      onChange={(e) => setCsrFocusDisease(e.target.value)}
+                      className="w-full px-3.5 py-2 rounded-xl border border-[#E2E8F0] text-xs focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-[11px] font-semibold text-[#475569] block mb-1">Match Ratio</label>
+                      <select
+                        value={csrMatchRatio}
+                        onChange={(e) => setCsrMatchRatio(Number(e.target.value))}
+                        className="w-full px-3 py-2 rounded-xl border border-[#E2E8F0] text-xs bg-white focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                      >
+                        <option value={1}>1:1 (2x Impact)</option>
+                        <option value={2}>2:1 (3x Impact)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-semibold text-[#475569] block mb-1">Total Budget (INR)</label>
+                      <input
+                        type="number"
+                        min={1000}
+                        value={csrTotalBudget || ""}
+                        onChange={(e) => setCsrTotalBudget(Number(e.target.value))}
+                        required
+                        className="w-full px-3 py-2 rounded-xl border border-[#E2E8F0] text-xs font-semibold tabular-nums focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="w-full py-2.5 bg-[#0F766E] hover:bg-[#115E59] text-white rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    Launch CSR Matching Pool
+                  </button>
+                </form>
+
+                <div className="lg:col-span-2 space-y-4">
+                  <div className="surface-card p-5 rounded-2xl flex items-center justify-between">
+                    <div>
+                      <h3 className="text-sm font-bold text-[#0F172A]">Active Corporate Matching Pools</h3>
+                      <p className="text-[11px] text-[#64748B]">
+                        Eligible pools automatically match donor contributions at checkout in real time.
+                      </p>
+                    </div>
+                    <span className="text-xs font-mono font-semibold text-[#0F766E] bg-[#F0FDFA] border border-[#CCFBF1] px-3 py-1 rounded-full">
+                      {csrPools.filter((p) => p.active && p.remainingBudget > 0).length} Active
+                    </span>
+                  </div>
+
+                  {csrPools.length === 0 ? (
+                    <div className="surface-card p-10 rounded-2xl text-center space-y-2">
+                      <Layers className="w-9 h-9 text-[#94A3B8] mx-auto" />
+                      <h4 className="text-sm font-semibold text-[#0F172A]">No CSR Matching Pools Yet</h4>
+                      <p className="text-xs text-[#64748B] max-w-md mx-auto">
+                        Create a corporate matching pool on the left to double donor contributions at checkout.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {csrPools.map((pool) => {
+                        const used = Math.max(0, pool.totalBudget - pool.remainingBudget);
+                        const usedPct = pool.totalBudget > 0 ? Math.round((used / pool.totalBudget) * 100) : 0;
+                        return (
+                          <div key={pool.id} className="surface-card p-5 rounded-2xl space-y-4 flex flex-col justify-between">
+                            <div className="space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[11px] font-mono font-semibold px-2.5 py-0.5 rounded-full bg-[#F0FDFA] text-[#0F766E] border border-[#CCFBF1]">
+                                  {pool.matchRatio}:1 Match &middot; {pool.focusDisease}
+                                </span>
+                                <span
+                                  className={`text-[10px] font-mono font-semibold uppercase px-2 py-0.5 rounded ${
+                                    pool.active && pool.remainingBudget > 0
+                                      ? "bg-[#ECFDF5] text-[#059669]"
+                                      : "bg-[#F1F5F9] text-[#64748B]"
+                                  }`}
+                                >
+                                  {pool.remainingBudget <= 0 ? "Depleted" : pool.active ? "Active" : "Paused"}
+                                </span>
+                              </div>
+                              <h4 className="text-sm font-bold text-[#0F172A]">{pool.title}</h4>
+                              <p className="text-xs text-[#64748B]">Sponsor: {pool.sponsorName}</p>
+                            </div>
+
+                            <div className="space-y-2">
+                              <div className="flex justify-between text-xs tabular-nums">
+                                <span className="text-[#64748B]">Remaining</span>
+                                <span className="font-bold text-[#0F172A]">
+                                  ₹{pool.remainingBudget.toLocaleString()} / ₹{pool.totalBudget.toLocaleString()}
+                                </span>
+                              </div>
+                              <div className="w-full bg-[#F1F5F9] h-1.5 rounded-full overflow-hidden">
+                                <div
+                                  className="bg-[#0F766E] h-full rounded-full"
+                                  style={{ width: `${Math.min(100, 100 - usedPct)}%` }}
+                                />
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => toggleCsrPool(pool)}
+                                className="w-full mt-2 py-2 rounded-lg border border-[#E2E8F0] hover:bg-[#F8FAFC] text-xs font-semibold text-[#0F172A] cursor-pointer"
+                              >
+                                {pool.active ? "Pause Pool" : "Activate Pool"}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </motion.section>
+            )}
           </AnimatePresence>
         </main>
 
@@ -3472,6 +3896,37 @@ export default function DashboardPage() {
                           <span className="font-mono font-semibold uppercase">{paymentMethod}</span>
                         </div>
                       </div>
+
+                      {latestReceiptId && (
+                        <div className="border-t border-[#E5E7EB] pt-4 flex items-center justify-between gap-4">
+                          <div className="space-y-1">
+                            <span className="text-[10px] font-mono uppercase tracking-wider text-[#0F766E] font-semibold block">
+                              QR-Verified 80G Receipt
+                            </span>
+                            <p className="text-[11px] text-[#6B7280] leading-snug">
+                              Scan to verify Firestore &amp; ledger hash publicly.
+                            </p>
+                            <Link
+                              href={`/verify/${encodeURIComponent(latestReceiptId)}`}
+                              target="_blank"
+                              className="text-[11px] font-semibold text-[#0F766E] hover:underline inline-flex items-center gap-1"
+                            >
+                              <span>Verify {latestReceiptId}</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </Link>
+                          </div>
+                          <Image
+                            src={`https://api.qrserver.com/v1/create-qr-code/?size=120x120&data=${encodeURIComponent(
+                              `${typeof window !== "undefined" ? window.location.origin : ""}/verify/${encodeURIComponent(latestReceiptId)}`
+                            )}&color=0F766E`}
+                            alt="80G Receipt Verification QR"
+                            width={68}
+                            height={68}
+                            unoptimized
+                            className="rounded-lg border border-[#E5E7EB] bg-white p-1 shrink-0"
+                          />
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex gap-3">
@@ -3514,6 +3969,28 @@ export default function DashboardPage() {
                         ₹{donationAmount.toLocaleString()}
                       </span>
                     </div>
+
+                    {(() => {
+                      const matchedPool = findMatchingPool(selectedCampaign);
+                      if (!matchedPool) return null;
+                      const matchAmt = Math.min(
+                        matchedPool.remainingBudget,
+                        Math.round((donationAmount || 0) * matchedPool.matchRatio)
+                      );
+                      if (matchAmt <= 0) return null;
+                      return (
+                        <div className="bg-[#ECFDF5] border border-[#A7F3D0] rounded-xl p-3 text-xs text-[#065F46] space-y-0.5">
+                          <div className="font-semibold flex items-center justify-between">
+                            <span>CSR {matchedPool.matchRatio}:1 Match Active ({matchedPool.sponsorName})</span>
+                            <span className="font-mono font-bold">+₹{matchAmt.toLocaleString()}</span>
+                          </div>
+                          <p className="text-[11px]">
+                            Your ₹{(donationAmount || 0).toLocaleString()} contribution delivers{" "}
+                            <strong>₹{((donationAmount || 0) + matchAmt).toLocaleString()}</strong> total impact to this patient.
+                          </p>
+                        </div>
+                      );
+                    })()}
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                       <div>
@@ -3833,6 +4310,35 @@ export default function DashboardPage() {
                       ₹{selectedReceipt.amountInr.toLocaleString()} ({selectedReceipt.amountEth})
                     </span>
                   </div>
+                </div>
+
+                <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl p-4 flex items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-[#0F766E] font-semibold block">
+                      QR-Verified 80G Certificate
+                    </span>
+                    <p className="text-[11px] text-[#64748B] leading-snug">
+                      Scan QR code or open the public verification link to confirm Firestore &amp; transaction hash.
+                    </p>
+                    <Link
+                      href={`/verify/${encodeURIComponent(selectedReceipt.receiptId)}`}
+                      target="_blank"
+                      className="text-[11px] font-semibold text-[#0F766E] hover:underline inline-flex items-center gap-1"
+                    >
+                      <span>Open /verify/{selectedReceipt.receiptId}</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </Link>
+                  </div>
+                  <Image
+                    src={`https://api.qrserver.com/v1/create-qr-code/?size=120x120&data=${encodeURIComponent(
+                      `${typeof window !== "undefined" ? window.location.origin : ""}/verify/${encodeURIComponent(selectedReceipt.receiptId)}`
+                    )}&color=0F766E`}
+                    alt="80G Receipt Verification QR"
+                    width={72}
+                    height={72}
+                    unoptimized
+                    className="rounded-lg border border-[#E2E8F0] bg-white p-1 shrink-0"
+                  />
                 </div>
 
                 <div className="flex items-center gap-3 pt-1">

@@ -12,6 +12,7 @@ export interface Campaign {
   hasDocument: boolean;
   hasAIStory: boolean;
   createdAt: string;
+  patientPhone?: string;
   icdCode?: string;
   aiTrustScore?: number;
   aiFraudProbability?: number;
@@ -32,6 +33,18 @@ export interface HospitalNode {
   lng: number;
   phone: string;
   address: string;
+}
+
+export interface CSRPool {
+  id?: string;
+  sponsorName: string;
+  title: string;
+  focusDisease: string;
+  matchRatio: number;
+  totalBudget: number;
+  remainingBudget: number;
+  active: boolean;
+  createdAt: string;
 }
 
 export interface Donor {
