@@ -5,10 +5,11 @@ import Link from "next/link";
 import { collection, doc, addDoc, updateDoc, onSnapshot, query, orderBy } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import dynamic from "next/dynamic";
+import Image from "next/image";
 import { motion, AnimatePresence } from "framer-motion";
 import DonateOnChain from "@/components/DonateOnChain";
 import MilestoneReleaseOnChain from "@/components/MilestoneReleaseOnChain";
-import { getEtherscanTxUrl, INR_TO_ETH_RATE } from "@/lib/web3Config";
+import { getEtherscanTxUrl, INR_TO_ETH_RATE, MERCHANT_UPI_ID } from "@/lib/web3Config";
 import { ConnectButton } from "@rainbow-me/rainbowkit";
 import {
   HeartHandshake,
@@ -26,6 +27,8 @@ import {
   MapPin,
   Printer,
   Lock,
+  CreditCard,
+  QrCode,
   Link2,
   X,
   ExternalLink,
@@ -46,6 +49,10 @@ import {
   calculateTrustScore,
   getPredictiveIndicator,
   calculateTriageMetrics,
+  defaultCampaigns,
+  defaultDonors,
+  defaultLogs,
+  defaultReceipts,
 } from "@/lib/db";
 
 export interface Ambulance {
@@ -71,6 +78,14 @@ export type AuditedCampaign = Campaign & {
 
 const LiveMap = dynamic(() => import("@/components/LiveMap"), { ssr: false });
 
+const initialHospitalsSeed: Omit<HospitalNode, "id">[] = [
+  { name: "SevenHills Hospital, Marol", lat: 19.1156, lng: 72.8785, phone: "+91 22 6767 6767", address: "Marol Maroshi Road, Andheri East" },
+  { name: "Kokilaben Dhirubhai Ambani Hospital, Andheri", lat: 19.1312, lng: 72.8252, phone: "+91 22 3099 9999", address: "Four Bungalows, Andheri West" },
+  { name: "Lilavati Hospital & Research Centre, Bandra", lat: 19.0506, lng: 72.8277, phone: "+91 22 2675 1000", address: "A.S. Road, Bandra West" },
+  { name: "Fortis Hospital, Mulund", lat: 19.1678, lng: 72.9554, phone: "+91 22 4111 4111", address: "Mulund Goregaon Link Road" },
+  { name: "Apollo Hospitals, Navi Mumbai", lat: 19.0194, lng: 73.0180, phone: "+91 22 3350 3350", address: "Parsik Hill Road, Sector 23, Belapur" },
+];
+
 function getDistanceFromLatLonInKm(lat1: number, lon1: number, lat2: number, lon2: number) {
   const R = 6371;
   const dLat = (lat2 - lat1) * (Math.PI / 180);
@@ -91,29 +106,29 @@ const NAV_GROUPS: {
   group: string;
   items: { id: TabId; label: string; subtitle: string; icon: React.ComponentType<{ className?: string }> }[];
 }[] = [
-  {
-    group: "Clinical Operations",
-    items: [
-      { id: "donor", label: "Active Cases", subtitle: "Verified medical appeals & escrow funding", icon: HeartHandshake },
-      { id: "patient", label: "Submit Appeal", subtitle: "Create a new hospital-backed campaign", icon: Plus },
-      { id: "triage", label: "AI Triage", subtitle: "ICD-10 coding & cost estimation", icon: Sparkles },
-    ],
-  },
-  {
-    group: "Governance & Settlement",
-    items: [
-      { id: "admin", label: "Verification Hub", subtitle: "Hospital sign-off & ledger stream", icon: ShieldCheck },
-      { id: "receipts", label: "ERP & 80G Vault", subtitle: "Tax exemption certificates & hashes", icon: FileText },
-      { id: "leaderboard", label: "Donor Ledger", subtitle: "Top supporters & live contributions", icon: Trophy },
-    ],
-  },
-  {
-    group: "Emergency Logistics",
-    items: [
-      { id: "ambulance", label: "Ambulance Dispatch", subtitle: "Live GPS telemetry & hospital routing", icon: AmbulanceIcon },
-    ],
-  },
-];
+    {
+      group: "Clinical Operations",
+      items: [
+        { id: "donor", label: "Active Cases", subtitle: "Verified medical appeals & escrow funding", icon: HeartHandshake },
+        { id: "patient", label: "Submit Appeal", subtitle: "Create a new hospital-backed campaign", icon: Plus },
+        { id: "triage", label: "AI Triage", subtitle: "ICD-10 coding & cost estimation", icon: Sparkles },
+      ],
+    },
+    {
+      group: "Governance & Settlement",
+      items: [
+        { id: "admin", label: "Verification Hub", subtitle: "Hospital sign-off & ledger stream", icon: ShieldCheck },
+        { id: "receipts", label: "ERP & 80G Vault", subtitle: "Tax exemption certificates & hashes", icon: FileText },
+        { id: "leaderboard", label: "Donor Ledger", subtitle: "Top supporters & live contributions", icon: Trophy },
+      ],
+    },
+    {
+      group: "Emergency Logistics",
+      items: [
+        { id: "ambulance", label: "Ambulance Dispatch", subtitle: "Live GPS telemetry & hospital routing", icon: AmbulanceIcon },
+      ],
+    },
+  ];
 
 const ALL_TABS = NAV_GROUPS.flatMap((g) => g.items);
 
@@ -152,6 +167,7 @@ export default function DashboardPage() {
   const [logs, setLogs] = useState<ActivityLog[]>([]);
   const [receipts, setReceipts] = useState<MedicalReceipt[]>([]);
   const [selectedReceipt, setSelectedReceipt] = useState<MedicalReceipt | null>(null);
+  const [isSeeding, setIsSeeding] = useState(false);
 
   // AI Triage Form States
   const [triagePatientName, setTriagePatientName] = useState("");
@@ -203,10 +219,16 @@ export default function DashboardPage() {
   const [thankYouBanner, setThankYouBanner] = useState("");
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [isSuccessAnimation, setIsSuccessAnimation] = useState(false);
+  const [gatewayStep, setGatewayStep] = useState<number>(0);
 
   // Real-time Transaction & Calling states
-  const [paymentMethod, setPaymentMethod] = useState<"razorpay" | "blockchain">("razorpay");
+  const [paymentMethod, setPaymentMethod] = useState<"razorpay" | "upi" | "card" | "blockchain">("razorpay");
   const [isRazorpayLoading, setIsRazorpayLoading] = useState(false);
+  const [upiId, setUpiId] = useState("");
+  const [cardNumber, setCardNumber] = useState("");
+  const [cardExpiry, setCardExpiry] = useState("");
+  const [cardCvv, setCardCvv] = useState("");
+  const [cardHolder, setCardHolder] = useState("");
   const [latestTxHash, setLatestTxHash] = useState("");
   const [isReceiptView, setIsReceiptView] = useState(false);
   const [liveGpsWatchId, setLiveGpsWatchId] = useState<number | null>(null);
@@ -328,6 +350,68 @@ export default function DashboardPage() {
     }
   }, [adminCampaignId, campaigns]);
 
+  const seedDemoWorkspace = async () => {
+    if (isSeeding) return;
+    setIsSeeding(true);
+    try {
+      if (campaigns.length === 0) {
+        for (const c of defaultCampaigns) {
+          await addDoc(collection(db, "campaigns"), {
+            ...c,
+            surgeryStatus: "Scheduled",
+            expenseBreakdown: { surgery: 60, medicines: 20, icu: 20 },
+          });
+        }
+      }
+      if (donors.length === 0) {
+        for (const d of defaultDonors) {
+          await addDoc(collection(db, "donors"), d);
+        }
+      }
+      if (logs.length === 0) {
+        for (const l of defaultLogs) {
+          await addDoc(collection(db, "logs"), l);
+        }
+      }
+      if (receipts.length === 0) {
+        for (const r of defaultReceipts) {
+          await addDoc(collection(db, "receipts"), r);
+        }
+      }
+      if (hospitals.length === 0) {
+        for (const h of initialHospitalsSeed) {
+          await addDoc(collection(db, "hospitals"), h);
+        }
+      }
+      if (ambulances.length === 0) {
+        await addDoc(collection(db, "ambulances"), {
+          vehicleNumber: "MH-01-AX-1234",
+          driverName: "Ramesh Kumar",
+          driverPhone: "+91 98765 43210",
+          lat: 19.0760,
+          lng: 72.8777,
+          status: "Standby",
+          step: 0,
+        });
+        await addDoc(collection(db, "ambulances"), {
+          vehicleNumber: "MH-02-BY-5678",
+          driverName: "Sanjay Patil",
+          driverPhone: "+91 98765 01234",
+          lat: 19.1025,
+          lng: 72.8850,
+          status: "Standby",
+          step: 0,
+        });
+      }
+      showToast("Sample records written to Firestore in real time.", "success");
+    } catch (err) {
+      console.error("Seeding failed:", err);
+      showToast("Failed to write sample records to Firestore.", "error");
+    } finally {
+      setIsSeeding(false);
+    }
+  };
+
   const handleDocumentParse = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -406,9 +490,21 @@ export default function DashboardPage() {
 
     const pinataJwt = process.env.NEXT_PUBLIC_PINATA_JWT || "";
 
-    if (!pinataJwt || pinataJwt.trim() === "") {
-      setIsIpfsUploading(false);
-      showToast("Configure NEXT_PUBLIC_PINATA_JWT in .env.local to pin documents to IPFS.", "error");
+    if (pinataJwt.trim() === "" || pinataJwt === "mock-jwt-presentation-bypass") {
+      setTimeout(() => {
+        const mockHash =
+          "Qm" +
+          Array.from({ length: 44 }, () =>
+            "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"[Math.floor(Math.random() * 58)]
+          ).join("");
+
+        const simulatedUrl = `https://gateway.pinata.cloud/ipfs/${mockHash}`;
+        setIpfsUrl(simulatedUrl);
+        setIpfsCid(mockHash);
+        setHasDocument(true);
+        setIsIpfsUploading(false);
+        showToast("Document pinned to IPFS (sandbox mode).", "success");
+      }, 1200);
       return;
     }
 
@@ -502,6 +598,11 @@ export default function DashboardPage() {
     setDonorName("");
     setDonorEmail("");
     setThankYouBanner("");
+    setUpiId("");
+    setCardNumber("");
+    setCardExpiry("");
+    setCardCvv("");
+    setCardHolder("");
     setLatestTxHash("");
     setIsReceiptView(false);
     setPaymentMethod("razorpay");
@@ -722,6 +823,62 @@ export default function DashboardPage() {
       setIsSuccessAnimation(false);
       setIsReceiptView(true);
     }, 1000);
+  };
+
+  const processMockDonation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (paymentMethod === "blockchain" || paymentMethod === "razorpay") return;
+    if (!donorName || !donorEmail) {
+      showToast("Please enter your full name and email address.", "error");
+      return;
+    }
+    if (donationAmount <= 0 || !selectedCampaign) return;
+
+    if (paymentMethod === "upi") {
+      if (!upiId || !upiId.includes("@")) {
+        showToast("Please enter a valid UPI ID (e.g. name@bank).", "error");
+        return;
+      }
+    } else {
+      if (!cardNumber || cardNumber.length < 12) {
+        showToast("Please enter a valid card number.", "error");
+        return;
+      }
+      if (!cardExpiry || !cardExpiry.includes("/")) {
+        showToast("Please enter card expiry date (MM/YY).", "error");
+        return;
+      }
+      if (!cardCvv || cardCvv.length < 3) {
+        showToast("Please enter a valid 3-digit CVV.", "error");
+        return;
+      }
+    }
+
+    setIsSuccessAnimation(true);
+
+    try {
+      const txHash =
+        "0x" +
+        Array.from({ length: 40 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+
+      await recordCompletedDonation(txHash, paymentMethod, paymentMethod.toUpperCase());
+
+      setGatewayStep(0);
+      let currentStep = 0;
+      const interval = setInterval(() => {
+        currentStep++;
+        setGatewayStep(currentStep);
+        if (currentStep >= 4) {
+          clearInterval(interval);
+          setIsSuccessAnimation(false);
+          setIsReceiptView(true);
+        }
+      }, 750);
+    } catch (err) {
+      console.error("Donation failed:", err);
+      showToast("Cloud sync failed. Verification of transaction failed.", "error");
+      setIsSuccessAnimation(false);
+    }
   };
 
   const toggleVerification = async (campaignId: string) => {
@@ -1107,13 +1264,12 @@ export default function DashboardPage() {
             className="fixed top-20 right-6 z-50 max-w-sm"
           >
             <div
-              className={`rounded-xl border px-4 py-3 shadow-lg flex items-center gap-3 text-xs font-medium backdrop-blur-md ${
-                toast.type === "success"
-                  ? "bg-[#ECFDF5]/95 border-[#A7F3D0] text-[#065F46]"
-                  : toast.type === "error"
+              className={`rounded-xl border px-4 py-3 shadow-lg flex items-center gap-3 text-xs font-medium backdrop-blur-md ${toast.type === "success"
+                ? "bg-[#ECFDF5]/95 border-[#A7F3D0] text-[#065F46]"
+                : toast.type === "error"
                   ? "bg-rose-50/95 border-rose-200 text-rose-800"
                   : "bg-white/95 border-[#E2E8F0] text-[#0F172A]"
-              }`}
+                }`}
             >
               {toast.type === "success" ? (
                 <CheckCircle2 className="w-4 h-4 shrink-0 text-[#059669]" />
@@ -1161,11 +1317,10 @@ export default function DashboardPage() {
                     key={tab.id}
                     type="button"
                     onClick={() => setActiveTab(tab.id)}
-                    className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors cursor-pointer ${
-                      isActive
-                        ? "bg-[#F0FDFA] text-[#0F766E] font-semibold"
-                        : "text-[#475569] hover:bg-[#F8FAFC] hover:text-[#0F172A]"
-                    }`}
+                    className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors cursor-pointer ${isActive
+                      ? "bg-[#F0FDFA] text-[#0F766E] font-semibold"
+                      : "text-[#475569] hover:bg-[#F8FAFC] hover:text-[#0F172A]"
+                      }`}
                   >
                     <Icon className={`w-4 h-4 shrink-0 ${isActive ? "text-[#0F766E]" : "text-[#64748B]"}`} />
                     <span>{tab.label}</span>
@@ -1235,11 +1390,10 @@ export default function DashboardPage() {
                             setActiveTab(tab.id);
                             setSidebarOpen(false);
                           }}
-                          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors cursor-pointer ${
-                            isActive
-                              ? "bg-[#F0FDFA] text-[#0F766E] font-semibold"
-                              : "text-[#475569] hover:bg-[#F8FAFC] hover:text-[#0F172A]"
-                          }`}
+                          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors cursor-pointer ${isActive
+                            ? "bg-[#F0FDFA] text-[#0F766E] font-semibold"
+                            : "text-[#475569] hover:bg-[#F8FAFC] hover:text-[#0F172A]"
+                            }`}
                         >
                           <Icon className={`w-4 h-4 shrink-0 ${isActive ? "text-[#0F766E]" : "text-[#64748B]"}`} />
                           <span>{tab.label}</span>
@@ -1318,42 +1472,42 @@ export default function DashboardPage() {
             </div>
           </section>
 
-        <AnimatePresence mode="wait">
-          {/* TAB 1: DONOR (BROWSE CASES) */}
-          {activeTab === "donor" && (
-            <motion.section
-              key="donor"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.2 }}
-              className="space-y-6"
-            >
-              {/* Search & Filter Bar */}
-              <div className="surface-card p-4 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div className="relative flex-1">
-                  <Search className="absolute left-3.5 top-3 w-4 h-4 text-[#6B7280]" />
-                  <input
-                    type="text"
-                    placeholder="Search by diagnosis, hospital name, or patient..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full pl-10 pr-4 py-2 rounded-xl border border-[#E5E7EB] bg-[#FAF9F6] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0F766E] text-sm transition-colors"
-                  />
-                </div>
+          <AnimatePresence mode="wait">
+            {/* TAB 1: DONOR (BROWSE CASES) */}
+            {activeTab === "donor" && (
+              <motion.section
+                key="donor"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.2 }}
+                className="space-y-6"
+              >
+                {/* Search & Filter Bar */}
+                <div className="surface-card p-4 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-4">
+                  <div className="relative flex-1">
+                    <Search className="absolute left-3.5 top-3 w-4 h-4 text-[#6B7280]" />
+                    <input
+                      type="text"
+                      placeholder="Search by diagnosis, hospital name, or patient..."
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      className="w-full pl-10 pr-4 py-2 rounded-xl border border-[#E5E7EB] bg-[#FAF9F6] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0F766E] text-sm transition-colors"
+                    />
+                  </div>
 
-                <div className="flex flex-wrap gap-1.5 items-center">
-                  <span className="text-[11px] font-mono uppercase tracking-wider text-[#6B7280] mr-1">
-                    Urgency:
-                  </span>
-                  {(["all", "Critical", "Moderate", "Stable"] as const).map((level) => {
-                    const isSelected = urgencyFilter === level;
-                    return (
-                      <button
-                        key={level}
-                        type="button"
-                        onClick={() => setUrgencyFilter(level)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${isSelected
+                  <div className="flex flex-wrap gap-1.5 items-center">
+                    <span className="text-[11px] font-mono uppercase tracking-wider text-[#6B7280] mr-1">
+                      Urgency:
+                    </span>
+                    {(["all", "Critical", "Moderate", "Stable"] as const).map((level) => {
+                      const isSelected = urgencyFilter === level;
+                      return (
+                        <button
+                          key={level}
+                          type="button"
+                          onClick={() => setUrgencyFilter(level)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${isSelected
                             ? level === "Critical"
                               ? "bg-rose-600 text-white"
                               : level === "Moderate"
@@ -1362,1822 +1516,1836 @@ export default function DashboardPage() {
                                   ? "bg-[#059669] text-white"
                                   : "bg-[#111827] text-white"
                             : "bg-[#F3F1EC] text-[#4B5563] hover:bg-[#E5E7EB]"
-                          }`}
-                      >
-                        {level === "all" ? "All Cases" : level}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Campaign Cards Grid */}
-              {filteredCampaigns.length === 0 ? (
-                <div className="surface-card p-12 rounded-2xl text-center space-y-3">
-                  <Search className="w-10 h-10 mx-auto text-[#9CA3AF]" />
-                  <h3 className="text-base font-semibold text-[#0F172A]">
-                    {campaigns.length === 0 ? "No active campaigns in Firestore yet" : "No matching campaigns"}
-                  </h3>
-                  <p className="text-xs text-[#64748B] max-w-md mx-auto">
-                    {campaigns.length === 0
-                      ? "Create a real patient appeal or initialize sample records in Firestore to test the full workflow."
-                      : "Adjust your search keywords or urgency filters."}
-                  </p>
-                  {campaigns.length === 0 && (
-                    <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab("patient")}
-                        className="px-4 py-2 bg-[#0F766E] hover:bg-[#115E59] text-white rounded-lg text-xs font-semibold cursor-pointer"
-                      >
-                        Create Appeal
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                  {filteredCampaigns.map((c) => {
-                    const percentRaised = Math.round((c.raisedAmount / c.targetAmount) * 100);
-                    const urgencyScore = calculateUrgencyScore(c);
-                    const urgencyCat = getUrgencyCategory(urgencyScore);
-                    const trustScore = calculateTrustScore(c);
-
-                    return (
-                      <div
-                        key={c.id}
-                        className="surface-card surface-card-hover rounded-2xl overflow-hidden flex flex-col justify-between"
-                      >
-                        {/* Clean Clinical Card Header */}
-                        <div className="p-5 border-b border-[#E5E7EB] bg-[#FAF9F6]/70 space-y-3">
-                          <div className="flex items-center justify-between gap-2">
-                            <span
-                              className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${urgencyCat.label === "Critical"
-                                  ? "bg-rose-50 text-rose-700 border-rose-200"
-                                  : urgencyCat.label === "Moderate"
-                                    ? "bg-amber-50 text-amber-700 border-amber-200"
-                                    : "bg-[#ECFDF5] text-[#059669] border-[#A7F3D0]"
-                                }`}
-                            >
-                              {urgencyCat.label} Priority
-                            </span>
-                            <span className="text-[11px] font-mono font-semibold text-[#0F766E] bg-[#F0FDFA] border border-[#CCFBF1] px-2.5 py-0.5 rounded-full inline-flex items-center gap-1">
-                              <ShieldCheck className="w-3.5 h-3.5" />
-                              {trustScore}% Trust
-                            </span>
-                          </div>
-
-                          <div>
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className="text-[11px] font-medium text-[#4B5563] bg-white border border-[#E5E7EB] px-2 py-0.5 rounded-md">
-                                {c.disease}
-                              </span>
-                              {c.isHospitalVerified && (
-                                <span className="text-[11px] font-medium text-[#065F46] bg-[#ECFDF5] border border-[#A7F3D0] px-2 py-0.5 rounded-md inline-flex items-center gap-1">
-                                  <CheckCircle2 className="w-3 h-3" />
-                                  Hospital Verified
-                                </span>
-                              )}
-                            </div>
-                            <h3 className="font-semibold text-base text-[#111827] mt-2.5 line-clamp-2 leading-snug">
-                              {c.title}
-                            </h3>
-                            <p className="text-xs text-[#6B7280] mt-1 flex items-center gap-1.5">
-                              <Building2 className="w-3.5 h-3.5 shrink-0" />
-                              <span className="truncate">{c.hospitalName}</span>
-                            </p>
-                          </div>
-                        </div>
-
-                        {/* Card Body */}
-                        <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
-                          <p className="text-xs text-[#4B5563] line-clamp-3 leading-relaxed">{c.story}</p>
-
-                          <div className="space-y-3">
-                            <div>
-                              <div className="flex justify-between text-xs font-semibold text-[#111827] mb-1.5 tabular-nums">
-                                <span>Raised: ₹{c.raisedAmount.toLocaleString()}</span>
-                                <span className="text-[#0F766E]">{percentRaised}%</span>
-                              </div>
-                              <div className="w-full bg-[#F3F1EC] h-2 rounded-full overflow-hidden">
-                                <div
-                                  className="bg-[#0F766E] h-full rounded-full transition-all duration-500"
-                                  style={{ width: `${Math.min(100, percentRaised)}%` }}
-                                />
-                              </div>
-                              <div className="flex justify-between text-[11px] text-[#6B7280] mt-1.5 tabular-nums">
-                                <span>Goal: ₹{c.targetAmount.toLocaleString()}</span>
-                                <span className="font-medium text-[#111827]">{c.daysLeft} days left</span>
-                              </div>
-                            </div>
-
-                            <div className="bg-[#FAF9F6] border border-[#E5E7EB] p-3 rounded-xl text-[11px] text-[#4B5563] leading-snug flex items-start gap-2">
-                              <Sparkles className="w-4 h-4 text-[#0F766E] shrink-0 mt-0.5" />
-                              <div>
-                                <span className="font-semibold text-[#111827] block">AI Funding Projection</span>
-                                {getPredictiveIndicator(c)}
-                              </div>
-                            </div>
-
-                            <div className="grid grid-cols-3 gap-1.5 text-[10px] font-mono text-center">
-                              <div className="py-1 rounded bg-[#F0FDFA] text-[#0F766E] border border-[#CCFBF1]">
-                                30% Intake
-                              </div>
-                              <div className="py-1 rounded bg-[#FAF9F6] text-[#6B7280] border border-[#E5E7EB]">
-                                40% Surgery
-                              </div>
-                              <div className="py-1 rounded bg-[#FAF9F6] text-[#6B7280] border border-[#E5E7EB]">
-                                30% Discharge
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-2.5 pt-2">
-                            <button
-                              type="button"
-                              onClick={() => setSelectedCampaign(c)}
-                              className="flex-1 bg-[#F3F1EC] hover:bg-[#E5E7EB] text-[#111827] py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
-                            >
-                              Details &amp; Audits
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => openDonationModal(c)}
-                              className="flex-1 bg-[#0F766E] hover:bg-[#115E59] text-white py-2.5 rounded-xl text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
-                            >
-                              Donate Now
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </motion.section>
-          )}
-
-          {/* TAB 2: PATIENT (CREATE APPEAL) */}
-          {activeTab === "patient" && (
-            <motion.section
-              key="patient"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.2 }}
-              className="grid grid-cols-1 lg:grid-cols-3 gap-6"
-            >
-              <div className="lg:col-span-2 surface-card p-6 rounded-2xl space-y-6">
-                <div>
-                  <h2 className="text-lg font-bold text-[#111827]">Create Fundraising Appeal</h2>
-                  <p className="text-xs text-[#6B7280] mt-1">
-                    Submit clinical details, attach IPFS-pinned hospital records, and compute real-time AI trust metrics.
-                  </p>
-                </div>
-
-                {/* Clinical Document Intake */}
-                <div className="border border-dashed border-[#0F766E]/40 bg-[#F0FDFA]/50 p-5 rounded-2xl space-y-4">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                      <h3 className="text-xs font-semibold text-[#0F172A] uppercase tracking-wider font-mono">
-                        Clinical Document Parser
-                      </h3>
-                      <p className="text-xs text-[#475569] mt-0.5">
-                        Upload a clinical admission sheet (.txt, .csv, .pdf, or image) to extract fields and attach proof.
-                      </p>
-                    </div>
-                    <label className="bg-[#0F766E] hover:bg-[#115E59] text-white px-4 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-2 shadow-2xs transition-colors cursor-pointer shrink-0">
-                      <input
-                        type="file"
-                        accept=".txt,.csv,.json,application/pdf,image/*"
-                        onChange={handleDocumentParse}
-                        disabled={isOcrScanning}
-                        className="hidden"
-                      />
-                      {isOcrScanning ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileText className="w-4 h-4" />}
-                      <span>{isOcrScanning ? "Parsing Document..." : "Upload & Parse Document"}</span>
-                    </label>
-                  </div>
-
-                  {ocrLog.length > 0 && (
-                    <div className="bg-[#0B1120] text-slate-200 p-4 rounded-xl text-[11px] font-mono space-y-1.5 max-h-44 overflow-y-auto">
-                      <div className="text-teal-300 font-semibold border-b border-slate-800 pb-1 mb-1">
-                        Document Parser Output
-                      </div>
-                      {ocrLog.map((log, index) => (
-                        <div key={index} className="text-slate-300">
-                          {log}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <form onSubmit={submitCampaign} className="space-y-4">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div>
-                      <label className="text-xs font-semibold text-[#4B5563] block mb-1.5">
-                        Patient Full Name
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="e.g. Aarav Sharma"
-                        value={patientName}
-                        onChange={(e) => setPatientName(e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="text-xs font-semibold text-[#4B5563] block mb-1.5">
-                        Medical Diagnosis
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="e.g. Acute Lymphoblastic Leukemia"
-                        value={disease}
-                        onChange={(e) => setDisease(e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="text-xs font-semibold text-[#4B5563] block mb-1.5">
-                      Campaign Title
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. Emergency bone marrow transplant treatment funding"
-                      value={title}
-                      onChange={(e) => setTitle(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    <div className="md:col-span-2">
-                      <label className="text-xs font-semibold text-[#4B5563] block mb-1.5">
-                        Hospital &amp; Location
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="e.g. Apollo Health City, Hyderabad"
-                        value={hospitalName}
-                        onChange={(e) => setHospitalName(e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="text-xs font-semibold text-[#4B5563] block mb-1.5">
-                        Target Amount (INR)
-                      </label>
-                      <input
-                        type="number"
-                        placeholder="Goal in ₹"
-                        value={targetAmount || ""}
-                        onChange={(e) => setTargetAmount(Number(e.target.value))}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E] tabular-nums"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div>
-                      <label className="text-xs font-semibold text-[#4B5563] block mb-1.5">
-                        Days Remaining for Procedure
-                      </label>
-                      <input
-                        type="number"
-                        placeholder="e.g. 10"
-                        value={daysLeft || ""}
-                        onChange={(e) => setDaysLeft(Number(e.target.value))}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E] tabular-nums"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="text-xs font-semibold text-[#4B5563] block mb-1.5">
-                        Prescription Proof (IPFS Pinned)
-                      </label>
-                      <input
-                        type="file"
-                        id="ipfs-file-uploader"
-                        accept="image/*,application/pdf"
-                        onChange={handleIpfsUpload}
-                        className="hidden"
-                      />
-
-                      {isIpfsUploading ? (
-                        <div className="border border-dashed border-[#0F766E]/40 bg-[#F0FDFA] px-4 py-3 rounded-xl flex items-center gap-2 text-xs font-mono text-[#0F766E]">
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                          <span>Pinning document to IPFS...</span>
-                        </div>
-                      ) : ipfsCid ? (
-                        <div className="border border-[#A7F3D0] bg-[#ECFDF5] px-4 py-3 rounded-xl space-y-1.5 text-[11px] font-mono text-[#065F46]">
-                          <div className="flex items-center justify-between">
-                            <span className="font-semibold uppercase tracking-wider text-[10px]">
-                              IPFS Secured
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setIpfsUrl("");
-                                setIpfsCid("");
-                                setHasDocument(false);
-                              }}
-                              className="text-rose-700 hover:underline font-semibold cursor-pointer"
-                            >
-                              Remove
-                            </button>
-                          </div>
-                          <div className="truncate">CID: {ipfsCid}</div>
-                          <a
-                            href={ipfsUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 underline font-semibold"
-                          >
-                            <span>Open on IPFS Gateway</span>
-                            <ExternalLink className="w-3 h-3" />
-                          </a>
-                        </div>
-                      ) : (
-                        <label
-                          htmlFor="ipfs-file-uploader"
-                          className="flex items-center justify-center gap-2 border border-dashed border-[#D1D5DB] hover:border-[#0F766E] hover:bg-[#FAF9F6] py-2.5 rounded-xl cursor-pointer text-xs font-semibold text-[#4B5563] hover:text-[#0F766E] transition-colors"
+                            }`}
                         >
-                          <UploadCloud className="w-4 h-4" />
-                          <span>Upload Medical Scan (PDF / Image)</span>
-                        </label>
-                      )}
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <label className="text-xs font-semibold text-[#4B5563]">Patient Case Summary</label>
-                      <button
-                        type="button"
-                        onClick={generateAiStory}
-                        disabled={isAiWriting}
-                        className="text-xs font-semibold text-[#0F766E] hover:text-[#115E59] inline-flex items-center gap-1 disabled:opacity-50 cursor-pointer"
-                      >
-                        <Sparkles className="w-3.5 h-3.5" />
-                        <span>{isAiWriting ? "Drafting..." : "Draft with AI"}</span>
-                      </button>
-                    </div>
-                    <textarea
-                      rows={4}
-                      placeholder="Describe the medical situation and urgency..."
-                      value={story}
-                      onChange={(e) => setStory(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
-                    />
-                  </div>
-
-                  <button
-                    type="submit"
-                    className="w-full bg-[#0F766E] hover:bg-[#115E59] text-white py-3 rounded-xl text-sm font-semibold shadow-sm transition-colors cursor-pointer"
-                  >
-                    Publish Healthcare Appeal
-                  </button>
-                </form>
-              </div>
-
-              {/* AI Core Analytics Sidebar */}
-              <div className="surface-card p-6 rounded-2xl flex flex-col justify-between space-y-6">
-                <div className="space-y-6">
-                  <div className="flex items-center gap-2 border-b border-[#E5E7EB] pb-3.5">
-                    <Sparkles className="w-4 h-4 text-[#0F766E]" />
-                    <h3 className="text-xs font-mono font-semibold uppercase tracking-wider text-[#0F766E]">
-                      Medi-AI Core Analytics
-                    </h3>
-                  </div>
-
-                  <div>
-                    <span className="text-[10px] font-mono text-[#6B7280] uppercase tracking-widest">
-                      Predictive Urgency Level
-                    </span>
-                    {(() => {
-                      const mockCampaign: Campaign = {
-                        id: "temp",
-                        patientName: patientName || "Patient",
-                        title: title || "New Appeal",
-                        disease: disease || "Other",
-                        hospitalName: hospitalName || "Hospital",
-                        targetAmount: targetAmount || 100000,
-                        raisedAmount: 0,
-                        story: story || "",
-                        daysLeft: daysLeft || 14,
-                        isHospitalVerified: false,
-                        hasDocument,
-                        hasAIStory,
-                        createdAt: new Date().toISOString(),
-                      };
-                      const urgency = calculateUrgencyScore(mockCampaign);
-                      const cat = getUrgencyCategory(urgency);
-
-                      return (
-                        <div className="mt-2.5 space-y-2">
-                          <div className="flex items-center justify-between text-xs tabular-nums">
-                            <span className="font-semibold text-[#111827]">
-                              {cat.label} ({urgency}%)
-                            </span>
-                            <span className="text-[#6B7280] text-[11px]">Severity weight 0.5</span>
-                          </div>
-                          <div className="w-full bg-[#F3F1EC] h-2 rounded-full overflow-hidden">
-                            <div
-                              className="bg-[#0F766E] h-full rounded-full transition-all duration-300"
-                              style={{ width: `${urgency}%` }}
-                            />
-                          </div>
-                        </div>
-                      );
-                    })()}
-                  </div>
-
-                  <div>
-                    <span className="text-[10px] font-mono text-[#6B7280] uppercase tracking-widest">
-                      Calculated Trust Index
-                    </span>
-                    {(() => {
-                      const mockCampaign: Campaign = {
-                        id: "temp",
-                        patientName: patientName || "Patient",
-                        title: title || "New Appeal",
-                        disease: disease || "Other",
-                        hospitalName: hospitalName || "Hospital",
-                        targetAmount: targetAmount || 100000,
-                        raisedAmount: 0,
-                        story: story || "",
-                        daysLeft: daysLeft || 14,
-                        isHospitalVerified: false,
-                        hasDocument,
-                        hasAIStory,
-                        createdAt: new Date().toISOString(),
-                      };
-                      const trust = calculateTrustScore(mockCampaign);
-
-                      return (
-                        <div className="mt-2.5 bg-[#FAF9F6] border border-[#E5E7EB] p-4 rounded-xl space-y-2.5">
-                          <div className="flex items-center justify-between text-xs tabular-nums">
-                            <span className="font-semibold text-[#0F766E]">Total Trust Score</span>
-                            <span className="font-bold text-[#111827]">{trust}%</span>
-                          </div>
-                          <div className="text-[11px] text-[#6B7280] space-y-1.5 pt-2 border-t border-[#E5E7EB]">
-                            <div className="flex justify-between">
-                              <span>Base Score</span>
-                              <span className="text-[#111827] font-medium">50%</span>
-                            </div>
-                            <div className="flex justify-between">
-                              <span>Hospital Verification</span>
-                              <span className={mockCampaign.isHospitalVerified ? "text-[#059669] font-semibold" : "text-[#9CA3AF]"}>
-                                +20%
-                              </span>
-                            </div>
-                            <div className="flex justify-between">
-                              <span>OCR Document Attach</span>
-                              <span className={mockCampaign.hasDocument ? "text-[#059669] font-semibold" : "text-[#9CA3AF]"}>
-                                +15%
-                              </span>
-                            </div>
-                            <div className="flex justify-between">
-                              <span>AI Case Summary</span>
-                              <span className={mockCampaign.hasAIStory ? "text-[#059669] font-semibold" : "text-[#9CA3AF]"}>
-                                +15%
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })()}
-                  </div>
-
-                  <div>
-                    <span className="text-[10px] font-mono text-[#6B7280] uppercase tracking-widest block mb-2">
-                      Funding Probability
-                    </span>
-                    {(() => {
-                      const mockCampaign: Campaign = {
-                        id: "temp",
-                        patientName: patientName || "Patient",
-                        title: title || "New Appeal",
-                        disease: disease || "Other",
-                        hospitalName: hospitalName || "Hospital",
-                        targetAmount: targetAmount || 100000,
-                        raisedAmount: 0,
-                        story: story || "",
-                        daysLeft: daysLeft || 14,
-                        isHospitalVerified: false,
-                        hasDocument,
-                        hasAIStory,
-                        createdAt: new Date().toISOString(),
-                      };
-                      return (
-                        <p className="text-xs text-[#374151] leading-relaxed bg-[#FAF9F6] border border-[#E5E7EB] p-3.5 rounded-xl">
-                          {getPredictiveIndicator(mockCampaign)}
-                        </p>
-                      );
-                    })()}
-                  </div>
-                </div>
-
-                <div className="border-t border-[#E5E7EB] pt-4 text-[11px] text-[#6B7280] leading-relaxed">
-                  Tip: Run the simulated OCR intake or upload a clinical document to unlock the +15% Trust Score bonus.
-                </div>
-              </div>
-            </motion.section>
-          )}
-
-          {/* TAB 3: ADMIN / VERIFICATION HUB */}
-          {activeTab === "admin" && (
-            <motion.section
-              key="admin"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.2 }}
-              className="space-y-6"
-            >
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                <div className="lg:col-span-2 surface-card p-6 rounded-2xl space-y-5">
-                  <div>
-                    <h2 className="text-lg font-bold text-[#111827]">Hospital Verification Console</h2>
-                    <p className="text-xs text-[#6B7280] mt-1">
-                      Review pending patient appeals, inspect invoices, and toggle clinical verification status.
-                    </p>
-                  </div>
-
-                  <div className="space-y-3">
-                    {campaigns.map((c) => {
-                      const trust = calculateTrustScore(c);
-                      const urgency = calculateUrgencyScore(c);
-                      const urgencyCat = getUrgencyCategory(urgency);
-
-                      return (
-                        <div
-                          key={c.id}
-                          className="border border-[#E5E7EB] rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-4 bg-[#FAF9F6]/60 hover:bg-[#FAF9F6] transition-colors"
-                        >
-                          <div className="space-y-1.5">
-                            <div className="flex items-center flex-wrap gap-2">
-                              <span className="text-xs font-semibold text-[#111827]">{c.patientName}</span>
-                              <span className="text-[11px] bg-white border border-[#E5E7EB] px-2 py-0.5 rounded text-[#4B5563] font-medium">
-                                {c.disease}
-                              </span>
-                              <span className={`text-[11px] px-2 py-0.5 rounded font-medium ${urgencyCat.bgColor} ${urgencyCat.color}`}>
-                                {urgencyCat.label}
-                              </span>
-                            </div>
-                            <h4 className="text-xs font-medium text-[#111827] line-clamp-1">{c.title}</h4>
-                            <span className="text-[11px] text-[#6B7280] flex items-center gap-1">
-                              <Building2 className="w-3 h-3" />
-                              {c.hospitalName}
-                            </span>
-                          </div>
-
-                          <div className="flex items-center gap-3 shrink-0">
-                            <div className="text-right tabular-nums">
-                              <span className="text-[10px] text-[#6B7280] block font-mono uppercase">Trust</span>
-                              <span className="text-xs font-bold text-[#111827]">{trust}%</span>
-                            </div>
-
-                            <button
-                              type="button"
-                              onClick={() => toggleVerification(c.id!)}
-                              className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors border cursor-pointer inline-flex items-center gap-1.5 ${c.isHospitalVerified
-                                  ? "bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46] hover:bg-[#D1FAE5]"
-                                  : "bg-white border-[#E5E7EB] text-[#111827] hover:bg-[#F3F1EC]"
-                                }`}
-                            >
-                              {c.isHospitalVerified && <CheckCircle2 className="w-3.5 h-3.5" />}
-                              <span>{c.isHospitalVerified ? "Verified" : "Verify Case"}</span>
-                            </button>
-                          </div>
-                        </div>
+                          {level === "all" ? "All Cases" : level}
+                        </button>
                       );
                     })}
                   </div>
                 </div>
 
-                {/* Hospital Partner Portal */}
-                <div className="surface-card p-6 rounded-2xl space-y-6 flex flex-col justify-between">
-                  <div className="space-y-5">
-                    <div className="border-b border-[#E5E7EB] pb-3">
-                      <h2 className="text-sm font-bold text-[#111827] flex items-center gap-2">
-                        <Building2 className="w-4 h-4 text-[#0F766E]" />
-                        <span>Hospital Partner Portal</span>
-                      </h2>
-                      <p className="text-[11px] text-[#6B7280] mt-1">
-                        Update live cost splits and procedure status for a campaign in Firestore.
-                      </p>
-                    </div>
-
-                    {campaigns.length > 0 && (
-                      <div>
-                        <label className="text-[11px] font-semibold text-[#4B5563] block mb-1">Target Campaign</label>
-                        <select
-                          value={adminCampaignId}
-                          onChange={(e) => setAdminCampaignId(e.target.value)}
-                          className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] text-xs bg-white focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                {/* Campaign Cards Grid */}
+                {filteredCampaigns.length === 0 ? (
+                  <div className="surface-card p-12 rounded-2xl text-center space-y-3">
+                    <Search className="w-10 h-10 mx-auto text-[#9CA3AF]" />
+                    <h3 className="text-base font-semibold text-[#0F172A]">
+                      {campaigns.length === 0 ? "No active campaigns in Firestore yet" : "No matching campaigns"}
+                    </h3>
+                    <p className="text-xs text-[#64748B] max-w-md mx-auto">
+                      {campaigns.length === 0
+                        ? "Create a real patient appeal or initialize sample records in Firestore to test the full workflow."
+                        : "Adjust your search keywords or urgency filters."}
+                    </p>
+                    {campaigns.length === 0 && (
+                      <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab("patient")}
+                          className="px-4 py-2 bg-[#0F766E] hover:bg-[#115E59] text-white rounded-lg text-xs font-semibold cursor-pointer"
                         >
-                          {campaigns.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.patientName} — {c.disease}
-                            </option>
-                          ))}
-                        </select>
+                          Create Appeal
+                        </button>
+                        <button
+                          type="button"
+                          onClick={seedDemoWorkspace}
+                          disabled={isSeeding}
+                          className="px-4 py-2 bg-white border border-[#E2E8F0] hover:bg-[#F8FAFC] text-[#0F172A] rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50"
+                        >
+                          {isSeeding ? "Seeding Firestore..." : "Load Sample Data to Firestore"}
+                        </button>
                       </div>
                     )}
-
-                    <div className="space-y-3.5 text-xs">
-                      <span className="font-semibold text-[#111827] block">Expense Allocations</span>
-                      <div>
-                        <div className="flex justify-between mb-1 tabular-nums">
-                          <span className="text-[#4B5563]">Surgery &amp; Surgeon Fees</span>
-                          <span className="font-semibold">{expenseBreakdown.surgery}%</span>
-                        </div>
-                        <input
-                          type="range"
-                          min="10"
-                          max="80"
-                          value={expenseBreakdown.surgery}
-                          onChange={(e) => setExpenseBreakdown((prev) => ({ ...prev, surgery: Number(e.target.value) }))}
-                          className="w-full accent-[#0F766E]"
-                        />
-                      </div>
-
-                      <div>
-                        <div className="flex justify-between mb-1 tabular-nums">
-                          <span className="text-[#4B5563]">Medicines &amp; Lab Scans</span>
-                          <span className="font-semibold">{expenseBreakdown.medicines}%</span>
-                        </div>
-                        <input
-                          type="range"
-                          min="10"
-                          max="80"
-                          value={expenseBreakdown.medicines}
-                          onChange={(e) => setExpenseBreakdown((prev) => ({ ...prev, medicines: Number(e.target.value) }))}
-                          className="w-full accent-[#0F766E]"
-                        />
-                      </div>
-
-                      <div>
-                        <div className="flex justify-between mb-1 tabular-nums">
-                          <span className="text-[#4B5563]">ICU &amp; Ward Stay</span>
-                          <span className="font-semibold">{expenseBreakdown.icu}%</span>
-                        </div>
-                        <input
-                          type="range"
-                          min="10"
-                          max="80"
-                          value={expenseBreakdown.icu}
-                          onChange={(e) => setExpenseBreakdown((prev) => ({ ...prev, icu: Number(e.target.value) }))}
-                          className="w-full accent-[#0F766E]"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="space-y-2">
-                      <span className="text-xs font-semibold text-[#111827] block">Procedure Status</span>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {(["Scheduled", "In Progress", "Completed"] as const).map((status) => (
-                          <button
-                            key={status}
-                            type="button"
-                            onClick={() => setSurgeryStatus(status)}
-                            className={`py-2 rounded-lg text-[11px] font-semibold transition-colors border cursor-pointer ${surgeryStatus === status
-                                ? "bg-[#0F766E] border-[#0F766E] text-white"
-                                : "bg-[#FAF9F6] border-[#E5E7EB] text-[#4B5563] hover:bg-[#F3F1EC]"
-                              }`}
-                          >
-                            {status}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={saveHospitalAllocations}
-                    disabled={!adminCampaignId}
-                    className="w-full py-2.5 bg-[#0F766E] hover:bg-[#115E59] disabled:opacity-50 text-white rounded-xl text-xs font-semibold transition-colors cursor-pointer"
-                  >
-                    Save Allocations to Firestore
-                  </button>
-                </div>
-              </div>
-
-              {/* Cryptographic Ledger Stream */}
-              <div className="bg-[#0B1120] text-slate-200 p-6 rounded-2xl shadow-lg font-mono">
-                <div className="flex items-center justify-between border-b border-slate-800 pb-3 mb-4">
-                  <div className="flex items-center gap-2 text-emerald-400">
-                    <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                    <span className="text-xs font-semibold uppercase tracking-wider">
-                      MediTrust Transparent Ledger Stream
-                    </span>
-                  </div>
-                  <span className="text-[11px] text-slate-400">Consensus: ACTIVE</span>
-                </div>
-
-                <div className="space-y-2 text-[11px] max-h-60 overflow-y-auto">
-                  {logs.map((log) => {
-                    const seed =
-                      ((log.id || log.timestamp || "hash")
-                        .split("")
-                        .reduce((acc, c) => acc + c.charCodeAt(0), 0) *
-                        1234567) %
-                      268435456;
-                    const simulatedHash = "0x" + seed.toString(16).padStart(8, "f") + "..." + (seed % 4096).toString(16);
-                    return (
-                      <div
-                        key={log.id}
-                        className="flex flex-col md:flex-row md:justify-between border-b border-slate-800/70 py-1.5 hover:bg-slate-900/60 transition-colors px-1 rounded"
-                      >
-                        <div className="flex items-start gap-2">
-                          <span className="text-teal-400">[{new Date(log.timestamp).toLocaleTimeString()}]</span>
-                          <span className="text-slate-300">{log.message}</span>
-                        </div>
-                        <span className="text-slate-500 text-[10px] md:text-right shrink-0 mt-0.5 md:mt-0">
-                          {simulatedHash}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </motion.section>
-          )}
-
-          {/* TAB 4: LEADERBOARD */}
-          {activeTab === "leaderboard" && (
-            <motion.section
-              key="leaderboard"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.2 }}
-              className="grid grid-cols-1 lg:grid-cols-3 gap-6"
-            >
-              <div className="lg:col-span-2 surface-card p-6 rounded-2xl space-y-6">
-                <div>
-                  <h2 className="text-lg font-bold text-[#111827]">Top Supporters Leaderboard</h2>
-                  <p className="text-xs text-[#6B7280] mt-1">
-                    Verified donors funding critical clinical interventions.
-                  </p>
-                </div>
-
-                {sortedLeaderboard.length === 0 ? (
-                  <div className="p-8 text-center text-xs text-[#6B7280]">No donation transactions registered yet.</div>
                 ) : (
-                  <div className="space-y-3">
-                    {sortedLeaderboard.map((d, index) => {
-                      const rankLabel = String(index + 1).padStart(2, "0");
-                      const isTop3 = index < 3;
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                    {filteredCampaigns.map((c) => {
+                      const percentRaised = Math.round((c.raisedAmount / c.targetAmount) * 100);
+                      const urgencyScore = calculateUrgencyScore(c);
+                      const urgencyCat = getUrgencyCategory(urgencyScore);
+                      const trustScore = calculateTrustScore(c);
+
                       return (
                         <div
-                          key={index}
-                          className={`border rounded-xl p-4 flex items-center justify-between transition-colors ${index === 0
-                              ? "bg-[#F0FDFA] border-[#99F6E4]"
-                              : "bg-[#FAF9F6] border-[#E5E7EB]"
-                            }`}
+                          key={c.id}
+                          className="surface-card surface-card-hover rounded-2xl overflow-hidden flex flex-col justify-between"
                         >
-                          <div className="flex items-center gap-3.5">
-                            <span
-                              className={`w-8 h-8 rounded-lg flex items-center justify-center text-xs font-mono font-bold ${index === 0
-                                  ? "bg-[#0F766E] text-white"
-                                  : isTop3
-                                    ? "bg-[#111827] text-white"
-                                    : "bg-white border border-[#E5E7EB] text-[#4B5563]"
-                                }`}
-                            >
-                              {rankLabel}
-                            </span>
+                          {/* Clean Clinical Card Header */}
+                          <div className="p-5 border-b border-[#E5E7EB] bg-[#FAF9F6]/70 space-y-3">
+                            <div className="flex items-center justify-between gap-2">
+                              <span
+                                className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${urgencyCat.label === "Critical"
+                                  ? "bg-rose-50 text-rose-700 border-rose-200"
+                                  : urgencyCat.label === "Moderate"
+                                    ? "bg-amber-50 text-amber-700 border-amber-200"
+                                    : "bg-[#ECFDF5] text-[#059669] border-[#A7F3D0]"
+                                  }`}
+                              >
+                                {urgencyCat.label} Priority
+                              </span>
+                              <span className="text-[11px] font-mono font-semibold text-[#0F766E] bg-[#F0FDFA] border border-[#CCFBF1] px-2.5 py-0.5 rounded-full inline-flex items-center gap-1">
+                                <ShieldCheck className="w-3.5 h-3.5" />
+                                {trustScore}% Trust
+                              </span>
+                            </div>
+
                             <div>
-                              <span className="font-semibold text-sm text-[#111827] block">{d.name}</span>
-                              <span className="text-[11px] text-[#6B7280] block">Verified Medical Supporter</span>
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-[11px] font-medium text-[#4B5563] bg-white border border-[#E5E7EB] px-2 py-0.5 rounded-md">
+                                  {c.disease}
+                                </span>
+                                {c.isHospitalVerified && (
+                                  <span className="text-[11px] font-medium text-[#065F46] bg-[#ECFDF5] border border-[#A7F3D0] px-2 py-0.5 rounded-md inline-flex items-center gap-1">
+                                    <CheckCircle2 className="w-3 h-3" />
+                                    Hospital Verified
+                                  </span>
+                                )}
+                              </div>
+                              <h3 className="font-semibold text-base text-[#111827] mt-2.5 line-clamp-2 leading-snug">
+                                {c.title}
+                              </h3>
+                              <p className="text-xs text-[#6B7280] mt-1 flex items-center gap-1.5">
+                                <Building2 className="w-3.5 h-3.5 shrink-0" />
+                                <span className="truncate">{c.hospitalName}</span>
+                              </p>
                             </div>
                           </div>
 
-                          <span className="text-base font-bold text-[#111827] tabular-nums">
-                            ₹{d.amount.toLocaleString()}
-                          </span>
+                          {/* Card Body */}
+                          <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
+                            <p className="text-xs text-[#4B5563] line-clamp-3 leading-relaxed">{c.story}</p>
+
+                            <div className="space-y-3">
+                              <div>
+                                <div className="flex justify-between text-xs font-semibold text-[#111827] mb-1.5 tabular-nums">
+                                  <span>Raised: ₹{c.raisedAmount.toLocaleString()}</span>
+                                  <span className="text-[#0F766E]">{percentRaised}%</span>
+                                </div>
+                                <div className="w-full bg-[#F3F1EC] h-2 rounded-full overflow-hidden">
+                                  <div
+                                    className="bg-[#0F766E] h-full rounded-full transition-all duration-500"
+                                    style={{ width: `${Math.min(100, percentRaised)}%` }}
+                                  />
+                                </div>
+                                <div className="flex justify-between text-[11px] text-[#6B7280] mt-1.5 tabular-nums">
+                                  <span>Goal: ₹{c.targetAmount.toLocaleString()}</span>
+                                  <span className="font-medium text-[#111827]">{c.daysLeft} days left</span>
+                                </div>
+                              </div>
+
+                              <div className="bg-[#FAF9F6] border border-[#E5E7EB] p-3 rounded-xl text-[11px] text-[#4B5563] leading-snug flex items-start gap-2">
+                                <Sparkles className="w-4 h-4 text-[#0F766E] shrink-0 mt-0.5" />
+                                <div>
+                                  <span className="font-semibold text-[#111827] block">AI Funding Projection</span>
+                                  {getPredictiveIndicator(c)}
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-3 gap-1.5 text-[10px] font-mono text-center">
+                                <div className="py-1 rounded bg-[#F0FDFA] text-[#0F766E] border border-[#CCFBF1]">
+                                  30% Intake
+                                </div>
+                                <div className="py-1 rounded bg-[#FAF9F6] text-[#6B7280] border border-[#E5E7EB]">
+                                  40% Surgery
+                                </div>
+                                <div className="py-1 rounded bg-[#FAF9F6] text-[#6B7280] border border-[#E5E7EB]">
+                                  30% Discharge
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2.5 pt-2">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedCampaign(c)}
+                                className="flex-1 bg-[#F3F1EC] hover:bg-[#E5E7EB] text-[#111827] py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+                              >
+                                Details &amp; Audits
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openDonationModal(c)}
+                                className="flex-1 bg-[#0F766E] hover:bg-[#115E59] text-white py-2.5 rounded-xl text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+                              >
+                                Donate Now
+                              </button>
+                            </div>
+                          </div>
                         </div>
                       );
                     })}
                   </div>
                 )}
-              </div>
+              </motion.section>
+            )}
 
-              <div className="surface-card p-6 rounded-2xl space-y-5">
-                <div className="border-b border-[#E5E7EB] pb-3">
-                  <h2 className="text-sm font-bold text-[#111827]">Recent Contributions</h2>
-                  <p className="text-[11px] text-[#6B7280] mt-0.5">Live public ledger activity</p>
-                </div>
+            {/* TAB 2: PATIENT (CREATE APPEAL) */}
+            {activeTab === "patient" && (
+              <motion.section
+                key="patient"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.2 }}
+                className="grid grid-cols-1 lg:grid-cols-3 gap-6"
+              >
+                <div className="lg:col-span-2 surface-card p-6 rounded-2xl space-y-6">
+                  <div>
+                    <h2 className="text-lg font-bold text-[#111827]">Create Fundraising Appeal</h2>
+                    <p className="text-xs text-[#6B7280] mt-1">
+                      Submit clinical details, attach IPFS-pinned hospital records, and compute real-time AI trust metrics.
+                    </p>
+                  </div>
 
-                <div className="space-y-4">
-                  {donors.slice(0, 6).map((d) => (
-                    <div key={d.id} className="border-b border-[#E5E7EB] pb-3 last:border-b-0 space-y-1">
-                      <div className="flex justify-between text-xs tabular-nums">
-                        <span className="font-semibold text-[#111827]">{d.name}</span>
-                        <span className="font-bold text-[#059669]">+₹{d.amount.toLocaleString()}</span>
+                  {/* Clinical Document Intake */}
+                  <div className="border border-dashed border-[#0F766E]/40 bg-[#F0FDFA]/50 p-5 rounded-2xl space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <h3 className="text-xs font-semibold text-[#0F172A] uppercase tracking-wider font-mono">
+                          Clinical Document Parser
+                        </h3>
+                        <p className="text-xs text-[#475569] mt-0.5">
+                          Upload a clinical admission sheet (.txt, .csv, .pdf, or image) to extract fields and attach proof.
+                        </p>
                       </div>
-                      <p className="text-[11px] text-[#6B7280] line-clamp-1">{d.campaignTitle}</p>
-                      <span className="text-[10px] font-mono text-[#9CA3AF] block">
-                        {new Date(d.timestamp).toLocaleTimeString()}
-                      </span>
+                      <label className="bg-[#0F766E] hover:bg-[#115E59] text-white px-4 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-2 shadow-2xs transition-colors cursor-pointer shrink-0">
+                        <input
+                          type="file"
+                          accept=".txt,.csv,.json,application/pdf,image/*"
+                          onChange={handleDocumentParse}
+                          disabled={isOcrScanning}
+                          className="hidden"
+                        />
+                        {isOcrScanning ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileText className="w-4 h-4" />}
+                        <span>{isOcrScanning ? "Parsing Document..." : "Upload & Parse Document"}</span>
+                      </label>
                     </div>
-                  ))}
-                </div>
-              </div>
-            </motion.section>
-          )}
 
-          {/* TAB 5: AMBULANCE TRACKER */}
-          {activeTab === "ambulance" && (
-            <motion.section
-              key="ambulance"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.2 }}
-              className="space-y-6"
-            >
-              <div className="surface-card p-6 rounded-2xl flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-                <div className="space-y-1">
-                  <h3 className="text-base font-semibold flex items-center gap-2 text-[#111827]">
-                    <span className="w-2 h-2 rounded-full bg-[#059669]" />
-                    <span>GPS Ambulance Telemetry &amp; Hospital Routing</span>
-                  </h3>
-                  <p className="text-xs text-[#6B7280] max-w-2xl leading-relaxed">
-                    Computes spherical distances using the Haversine algorithm to locate your nearest partner hospital and dispatch live clinical transit.
-                  </p>
-                </div>
+                    {ocrLog.length > 0 && (
+                      <div className="bg-[#0B1120] text-slate-200 p-4 rounded-xl text-[11px] font-mono space-y-1.5 max-h-44 overflow-y-auto">
+                        <div className="text-teal-300 font-semibold border-b border-slate-800 pb-1 mb-1">
+                          Document Parser Output
+                        </div>
+                        {ocrLog.map((log, index) => (
+                          <div key={index} className="text-slate-300">
+                            {log}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
 
-                <div className="shrink-0">
-                  {userLat && userLng ? (
-                    <div className="bg-[#FAF9F6] border border-[#E5E7EB] px-4 py-2.5 rounded-xl text-xs font-mono text-[#111827] flex items-center gap-2">
-                      <MapPin className="w-3.5 h-3.5 text-[#0F766E]" />
-                      <span>
-                        {userLat.toFixed(4)}°N, {userLng.toFixed(4)}°E
-                      </span>
+                  <form onSubmit={submitCampaign} className="space-y-4">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div>
+                        <label className="text-xs font-semibold text-[#4B5563] block mb-1.5">
+                          Patient Full Name
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="e.g. Aarav Sharma"
+                          value={patientName}
+                          onChange={(e) => setPatientName(e.target.value)}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-xs font-semibold text-[#4B5563] block mb-1.5">
+                          Medical Diagnosis
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="e.g. Acute Lymphoblastic Leukemia"
+                          value={disease}
+                          onChange={(e) => setDisease(e.target.value)}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                        />
+                      </div>
                     </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={detectUserLocation}
-                      disabled={isDetectingLocation}
-                      className="bg-[#0F766E] hover:bg-[#115E59] text-white font-semibold px-4 py-2.5 rounded-xl text-xs inline-flex items-center gap-2 transition-colors disabled:opacity-50 cursor-pointer"
-                    >
-                      <Navigation className="w-3.5 h-3.5" />
-                      <span>{isDetectingLocation ? "Locating..." : "Detect Nearest Hospital"}</span>
-                    </button>
-                  )}
-                </div>
-              </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                {/* Fleet & Simulator */}
-                <div className="lg:col-span-1 space-y-6">
-                  <div className="surface-card p-5 rounded-2xl space-y-4">
-                    <span className="text-xs font-mono font-semibold text-[#6B7280] block uppercase tracking-wider">
-                      Active Ambulance Fleet
-                    </span>
-                    <div className="space-y-3">
-                      {ambulances.map((amb) => {
-                        const isSelected = selectedAmbulanceId === amb.id;
-                        return (
-                          <button
-                            key={amb.id}
-                            type="button"
-                            onClick={() => amb.id && setSelectedAmbulanceId(amb.id)}
-                            className={`w-full text-left p-4 rounded-xl border transition-colors flex flex-col space-y-2.5 cursor-pointer ${isSelected
-                                ? "bg-[#F0FDFA] text-[#111827] border-[#0F766E] ring-1 ring-[#0F766E]/20"
-                                : "bg-[#FAF9F6] hover:bg-[#F3F1EC] text-[#111827] border-[#E5E7EB]"
-                              }`}
-                          >
-                            <div className="flex items-center justify-between w-full">
-                              <span className="text-xs font-semibold font-mono">{amb.vehicleNumber}</span>
-                              <span
-                                className={`text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full border ${amb.status === "In Transit"
-                                    ? "bg-[#F0FDFA] text-[#0F766E] border-[#99F6E4]"
-                                    : amb.status === "Arrived"
-                                      ? "bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]"
-                                      : "bg-amber-50 text-amber-700 border-amber-200"
-                                  }`}
+                    <div>
+                      <label className="text-xs font-semibold text-[#4B5563] block mb-1.5">
+                        Campaign Title
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g. Emergency bone marrow transplant treatment funding"
+                        value={title}
+                        onChange={(e) => setTitle(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      <div className="md:col-span-2">
+                        <label className="text-xs font-semibold text-[#4B5563] block mb-1.5">
+                          Hospital &amp; Location
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="e.g. Apollo Health City, Hyderabad"
+                          value={hospitalName}
+                          onChange={(e) => setHospitalName(e.target.value)}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-xs font-semibold text-[#4B5563] block mb-1.5">
+                          Target Amount (INR)
+                        </label>
+                        <input
+                          type="number"
+                          placeholder="Goal in ₹"
+                          value={targetAmount || ""}
+                          onChange={(e) => setTargetAmount(Number(e.target.value))}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E] tabular-nums"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div>
+                        <label className="text-xs font-semibold text-[#4B5563] block mb-1.5">
+                          Days Remaining for Procedure
+                        </label>
+                        <input
+                          type="number"
+                          placeholder="e.g. 10"
+                          value={daysLeft || ""}
+                          onChange={(e) => setDaysLeft(Number(e.target.value))}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E] tabular-nums"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-xs font-semibold text-[#4B5563] block mb-1.5">
+                          Prescription Proof (IPFS Pinned)
+                        </label>
+                        <input
+                          type="file"
+                          id="ipfs-file-uploader"
+                          accept="image/*,application/pdf"
+                          onChange={handleIpfsUpload}
+                          className="hidden"
+                        />
+
+                        {isIpfsUploading ? (
+                          <div className="border border-dashed border-[#0F766E]/40 bg-[#F0FDFA] px-4 py-3 rounded-xl flex items-center gap-2 text-xs font-mono text-[#0F766E]">
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            <span>Pinning document to IPFS...</span>
+                          </div>
+                        ) : ipfsCid ? (
+                          <div className="border border-[#A7F3D0] bg-[#ECFDF5] px-4 py-3 rounded-xl space-y-1.5 text-[11px] font-mono text-[#065F46]">
+                            <div className="flex items-center justify-between">
+                              <span className="font-semibold uppercase tracking-wider text-[10px]">
+                                IPFS Secured
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setIpfsUrl("");
+                                  setIpfsCid("");
+                                  setHasDocument(false);
+                                }}
+                                className="text-rose-700 hover:underline font-semibold cursor-pointer"
                               >
-                                {amb.status}
+                                Remove
+                              </button>
+                            </div>
+                            <div className="truncate">CID: {ipfsCid}</div>
+                            <a
+                              href={ipfsUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 underline font-semibold"
+                            >
+                              <span>Open on IPFS Gateway</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          </div>
+                        ) : (
+                          <label
+                            htmlFor="ipfs-file-uploader"
+                            className="flex items-center justify-center gap-2 border border-dashed border-[#D1D5DB] hover:border-[#0F766E] hover:bg-[#FAF9F6] py-2.5 rounded-xl cursor-pointer text-xs font-semibold text-[#4B5563] hover:text-[#0F766E] transition-colors"
+                          >
+                            <UploadCloud className="w-4 h-4" />
+                            <span>Upload Medical Scan (PDF / Image)</span>
+                          </label>
+                        )}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label className="text-xs font-semibold text-[#4B5563]">Patient Case Summary</label>
+                        <button
+                          type="button"
+                          onClick={generateAiStory}
+                          disabled={isAiWriting}
+                          className="text-xs font-semibold text-[#0F766E] hover:text-[#115E59] inline-flex items-center gap-1 disabled:opacity-50 cursor-pointer"
+                        >
+                          <Sparkles className="w-3.5 h-3.5" />
+                          <span>{isAiWriting ? "Drafting..." : "Draft with AI"}</span>
+                        </button>
+                      </div>
+                      <textarea
+                        rows={4}
+                        placeholder="Describe the medical situation and urgency..."
+                        value={story}
+                        onChange={(e) => setStory(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="w-full bg-[#0F766E] hover:bg-[#115E59] text-white py-3 rounded-xl text-sm font-semibold shadow-sm transition-colors cursor-pointer"
+                    >
+                      Publish Healthcare Appeal
+                    </button>
+                  </form>
+                </div>
+
+                {/* AI Core Analytics Sidebar */}
+                <div className="surface-card p-6 rounded-2xl flex flex-col justify-between space-y-6">
+                  <div className="space-y-6">
+                    <div className="flex items-center gap-2 border-b border-[#E5E7EB] pb-3.5">
+                      <Sparkles className="w-4 h-4 text-[#0F766E]" />
+                      <h3 className="text-xs font-mono font-semibold uppercase tracking-wider text-[#0F766E]">
+                        Medi-AI Core Analytics
+                      </h3>
+                    </div>
+
+                    <div>
+                      <span className="text-[10px] font-mono text-[#6B7280] uppercase tracking-widest">
+                        Predictive Urgency Level
+                      </span>
+                      {(() => {
+                        const mockCampaign: Campaign = {
+                          id: "temp",
+                          patientName: patientName || "Patient",
+                          title: title || "New Appeal",
+                          disease: disease || "Other",
+                          hospitalName: hospitalName || "Hospital",
+                          targetAmount: targetAmount || 100000,
+                          raisedAmount: 0,
+                          story: story || "",
+                          daysLeft: daysLeft || 14,
+                          isHospitalVerified: false,
+                          hasDocument,
+                          hasAIStory,
+                          createdAt: new Date().toISOString(),
+                        };
+                        const urgency = calculateUrgencyScore(mockCampaign);
+                        const cat = getUrgencyCategory(urgency);
+
+                        return (
+                          <div className="mt-2.5 space-y-2">
+                            <div className="flex items-center justify-between text-xs tabular-nums">
+                              <span className="font-semibold text-[#111827]">
+                                {cat.label} ({urgency}%)
+                              </span>
+                              <span className="text-[#6B7280] text-[11px]">Severity weight 0.5</span>
+                            </div>
+                            <div className="w-full bg-[#F3F1EC] h-2 rounded-full overflow-hidden">
+                              <div
+                                className="bg-[#0F766E] h-full rounded-full transition-all duration-300"
+                                style={{ width: `${urgency}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </div>
+
+                    <div>
+                      <span className="text-[10px] font-mono text-[#6B7280] uppercase tracking-widest">
+                        Calculated Trust Index
+                      </span>
+                      {(() => {
+                        const mockCampaign: Campaign = {
+                          id: "temp",
+                          patientName: patientName || "Patient",
+                          title: title || "New Appeal",
+                          disease: disease || "Other",
+                          hospitalName: hospitalName || "Hospital",
+                          targetAmount: targetAmount || 100000,
+                          raisedAmount: 0,
+                          story: story || "",
+                          daysLeft: daysLeft || 14,
+                          isHospitalVerified: false,
+                          hasDocument,
+                          hasAIStory,
+                          createdAt: new Date().toISOString(),
+                        };
+                        const trust = calculateTrustScore(mockCampaign);
+
+                        return (
+                          <div className="mt-2.5 bg-[#FAF9F6] border border-[#E5E7EB] p-4 rounded-xl space-y-2.5">
+                            <div className="flex items-center justify-between text-xs tabular-nums">
+                              <span className="font-semibold text-[#0F766E]">Total Trust Score</span>
+                              <span className="font-bold text-[#111827]">{trust}%</span>
+                            </div>
+                            <div className="text-[11px] text-[#6B7280] space-y-1.5 pt-2 border-t border-[#E5E7EB]">
+                              <div className="flex justify-between">
+                                <span>Base Score</span>
+                                <span className="text-[#111827] font-medium">50%</span>
+                              </div>
+                              <div className="flex justify-between">
+                                <span>Hospital Verification</span>
+                                <span className={mockCampaign.isHospitalVerified ? "text-[#059669] font-semibold" : "text-[#9CA3AF]"}>
+                                  +20%
+                                </span>
+                              </div>
+                              <div className="flex justify-between">
+                                <span>OCR Document Attach</span>
+                                <span className={mockCampaign.hasDocument ? "text-[#059669] font-semibold" : "text-[#9CA3AF]"}>
+                                  +15%
+                                </span>
+                              </div>
+                              <div className="flex justify-between">
+                                <span>AI Case Summary</span>
+                                <span className={mockCampaign.hasAIStory ? "text-[#059669] font-semibold" : "text-[#9CA3AF]"}>
+                                  +15%
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </div>
+
+                    <div>
+                      <span className="text-[10px] font-mono text-[#6B7280] uppercase tracking-widest block mb-2">
+                        Funding Probability
+                      </span>
+                      {(() => {
+                        const mockCampaign: Campaign = {
+                          id: "temp",
+                          patientName: patientName || "Patient",
+                          title: title || "New Appeal",
+                          disease: disease || "Other",
+                          hospitalName: hospitalName || "Hospital",
+                          targetAmount: targetAmount || 100000,
+                          raisedAmount: 0,
+                          story: story || "",
+                          daysLeft: daysLeft || 14,
+                          isHospitalVerified: false,
+                          hasDocument,
+                          hasAIStory,
+                          createdAt: new Date().toISOString(),
+                        };
+                        return (
+                          <p className="text-xs text-[#374151] leading-relaxed bg-[#FAF9F6] border border-[#E5E7EB] p-3.5 rounded-xl">
+                            {getPredictiveIndicator(mockCampaign)}
+                          </p>
+                        );
+                      })()}
+                    </div>
+                  </div>
+
+                  <div className="border-t border-[#E5E7EB] pt-4 text-[11px] text-[#6B7280] leading-relaxed">
+                    Tip: Run the simulated OCR intake or upload a clinical document to unlock the +15% Trust Score bonus.
+                  </div>
+                </div>
+              </motion.section>
+            )}
+
+            {/* TAB 3: ADMIN / VERIFICATION HUB */}
+            {activeTab === "admin" && (
+              <motion.section
+                key="admin"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.2 }}
+                className="space-y-6"
+              >
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                  <div className="lg:col-span-2 surface-card p-6 rounded-2xl space-y-5">
+                    <div>
+                      <h2 className="text-lg font-bold text-[#111827]">Hospital Verification Console</h2>
+                      <p className="text-xs text-[#6B7280] mt-1">
+                        Review pending patient appeals, inspect invoices, and toggle clinical verification status.
+                      </p>
+                    </div>
+
+                    <div className="space-y-3">
+                      {campaigns.map((c) => {
+                        const trust = calculateTrustScore(c);
+                        const urgency = calculateUrgencyScore(c);
+                        const urgencyCat = getUrgencyCategory(urgency);
+
+                        return (
+                          <div
+                            key={c.id}
+                            className="border border-[#E5E7EB] rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-4 bg-[#FAF9F6]/60 hover:bg-[#FAF9F6] transition-colors"
+                          >
+                            <div className="space-y-1.5">
+                              <div className="flex items-center flex-wrap gap-2">
+                                <span className="text-xs font-semibold text-[#111827]">{c.patientName}</span>
+                                <span className="text-[11px] bg-white border border-[#E5E7EB] px-2 py-0.5 rounded text-[#4B5563] font-medium">
+                                  {c.disease}
+                                </span>
+                                <span className={`text-[11px] px-2 py-0.5 rounded font-medium ${urgencyCat.bgColor} ${urgencyCat.color}`}>
+                                  {urgencyCat.label}
+                                </span>
+                              </div>
+                              <h4 className="text-xs font-medium text-[#111827] line-clamp-1">{c.title}</h4>
+                              <span className="text-[11px] text-[#6B7280] flex items-center gap-1">
+                                <Building2 className="w-3 h-3" />
+                                {c.hospitalName}
                               </span>
                             </div>
 
-                            <div className="text-xs">
-                              <div className="text-[#4B5563]">
-                                Driver: <span className="font-semibold text-[#111827]">{amb.driverName}</span>
+                            <div className="flex items-center gap-3 shrink-0">
+                              <div className="text-right tabular-nums">
+                                <span className="text-[10px] text-[#6B7280] block font-mono uppercase">Trust</span>
+                                <span className="text-xs font-bold text-[#111827]">{trust}%</span>
                               </div>
-                              <div className={`mt-0.5 font-mono text-[11px] ${isSelected ? "text-[#0F766E]" : "text-[#6B7280]"}`}>
-                                {amb.lat.toFixed(4)}, {amb.lng.toFixed(4)}
-                              </div>
-                            </div>
 
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                initiateRealTimeCall({
-                                  id: amb.id || amb.vehicleNumber,
-                                  targetName: amb.driverName,
-                                  targetPhone: amb.driverPhone,
-                                  contextLabel: "Ambulance Driver",
-                                  ambulanceVehicle: amb.vehicleNumber,
-                                  hospitalName: hospitals.find((h) => h.id === selectedHospitalId)?.name,
-                                });
-                              }}
-                              disabled={isCallingId === (amb.id || amb.vehicleNumber)}
-                              className={`w-full py-1.5 rounded-lg text-[11px] font-semibold text-center border inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${isSelected
-                                  ? "bg-[#0F766E] border-[#0F766E] text-white hover:bg-[#0D625B]"
-                                  : "bg-white border-[#E5E7EB] text-[#111827] hover:bg-[#FAF9F6]"
-                                }`}
-                            >
-                              <Phone className="w-3 h-3" />
-                              <span>{isCallingId === (amb.id || amb.vehicleNumber) ? "Calling..." : "Call Driver (Live)"}</span>
-                            </button>
-                          </button>
+                              <button
+                                type="button"
+                                onClick={() => toggleVerification(c.id!)}
+                                className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors border cursor-pointer inline-flex items-center gap-1.5 ${c.isHospitalVerified
+                                  ? "bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46] hover:bg-[#D1FAE5]"
+                                  : "bg-white border-[#E5E7EB] text-[#111827] hover:bg-[#F3F1EC]"
+                                  }`}
+                              >
+                                {c.isHospitalVerified && <CheckCircle2 className="w-3.5 h-3.5" />}
+                                <span>{c.isHospitalVerified ? "Verified" : "Verify Case"}</span>
+                              </button>
+                            </div>
+                          </div>
                         );
                       })}
                     </div>
                   </div>
 
-                  {ambulances.length > 0 && selectedAmbulanceId && (
-                    <div className="surface-card p-5 rounded-2xl space-y-4">
-                      <div>
-                        <h3 className="text-xs font-bold text-[#0F172A] uppercase tracking-wider font-mono">
-                          Emergency Dispatch Control
-                        </h3>
-                        <p className="text-[11px] text-[#64748B] mt-1">
-                          Route {ambulances.find((a) => a.id === selectedAmbulanceId)?.driverName || "selected unit"} to the selected destination hospital.
+                  {/* Hospital Partner Portal */}
+                  <div className="surface-card p-6 rounded-2xl space-y-6 flex flex-col justify-between">
+                    <div className="space-y-5">
+                      <div className="border-b border-[#E5E7EB] pb-3">
+                        <h2 className="text-sm font-bold text-[#111827] flex items-center gap-2">
+                          <Building2 className="w-4 h-4 text-[#0F766E]" />
+                          <span>Hospital Partner Portal</span>
+                        </h2>
+                        <p className="text-[11px] text-[#6B7280] mt-1">
+                          Update live cost splits and procedure status for a campaign in Firestore.
                         </p>
                       </div>
 
-                      {(() => {
-                        const amb = ambulances.find((a) => a.id === selectedAmbulanceId);
-                        const step = amb?.step || 0;
-                        const percent = Math.round((step / 10) * 100);
+                      {campaigns.length > 0 && (
+                        <div>
+                          <label className="text-[11px] font-semibold text-[#4B5563] block mb-1">Target Campaign</label>
+                          <select
+                            value={adminCampaignId}
+                            onChange={(e) => setAdminCampaignId(e.target.value)}
+                            className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] text-xs bg-white focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                          >
+                            {campaigns.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.patientName} — {c.disease}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
 
+                      <div className="space-y-3.5 text-xs">
+                        <span className="font-semibold text-[#111827] block">Expense Allocations</span>
+                        <div>
+                          <div className="flex justify-between mb-1 tabular-nums">
+                            <span className="text-[#4B5563]">Surgery &amp; Surgeon Fees</span>
+                            <span className="font-semibold">{expenseBreakdown.surgery}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="10"
+                            max="80"
+                            value={expenseBreakdown.surgery}
+                            onChange={(e) => setExpenseBreakdown((prev) => ({ ...prev, surgery: Number(e.target.value) }))}
+                            className="w-full accent-[#0F766E]"
+                          />
+                        </div>
+
+                        <div>
+                          <div className="flex justify-between mb-1 tabular-nums">
+                            <span className="text-[#4B5563]">Medicines &amp; Lab Scans</span>
+                            <span className="font-semibold">{expenseBreakdown.medicines}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="10"
+                            max="80"
+                            value={expenseBreakdown.medicines}
+                            onChange={(e) => setExpenseBreakdown((prev) => ({ ...prev, medicines: Number(e.target.value) }))}
+                            className="w-full accent-[#0F766E]"
+                          />
+                        </div>
+
+                        <div>
+                          <div className="flex justify-between mb-1 tabular-nums">
+                            <span className="text-[#4B5563]">ICU &amp; Ward Stay</span>
+                            <span className="font-semibold">{expenseBreakdown.icu}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="10"
+                            max="80"
+                            value={expenseBreakdown.icu}
+                            onChange={(e) => setExpenseBreakdown((prev) => ({ ...prev, icu: Number(e.target.value) }))}
+                            className="w-full accent-[#0F766E]"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="space-y-2">
+                        <span className="text-xs font-semibold text-[#111827] block">Procedure Status</span>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {(["Scheduled", "In Progress", "Completed"] as const).map((status) => (
+                            <button
+                              key={status}
+                              type="button"
+                              onClick={() => setSurgeryStatus(status)}
+                              className={`py-2 rounded-lg text-[11px] font-semibold transition-colors border cursor-pointer ${surgeryStatus === status
+                                ? "bg-[#0F766E] border-[#0F766E] text-white"
+                                : "bg-[#FAF9F6] border-[#E5E7EB] text-[#4B5563] hover:bg-[#F3F1EC]"
+                                }`}
+                            >
+                              {status}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={saveHospitalAllocations}
+                      disabled={!adminCampaignId}
+                      className="w-full py-2.5 bg-[#0F766E] hover:bg-[#115E59] disabled:opacity-50 text-white rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+                    >
+                      Save Allocations to Firestore
+                    </button>
+                  </div>
+                </div>
+
+                {/* Cryptographic Ledger Stream */}
+                <div className="bg-[#0B1120] text-slate-200 p-6 rounded-2xl shadow-lg font-mono">
+                  <div className="flex items-center justify-between border-b border-slate-800 pb-3 mb-4">
+                    <div className="flex items-center gap-2 text-emerald-400">
+                      <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                      <span className="text-xs font-semibold uppercase tracking-wider">
+                        MediTrust Transparent Ledger Stream
+                      </span>
+                    </div>
+                    <span className="text-[11px] text-slate-400">Consensus: ACTIVE</span>
+                  </div>
+
+                  <div className="space-y-2 text-[11px] max-h-60 overflow-y-auto">
+                    {logs.map((log) => {
+                      const seed =
+                        ((log.id || log.timestamp || "hash")
+                          .split("")
+                          .reduce((acc, c) => acc + c.charCodeAt(0), 0) *
+                          1234567) %
+                        268435456;
+                      const simulatedHash = "0x" + seed.toString(16).padStart(8, "f") + "..." + (seed % 4096).toString(16);
+                      return (
+                        <div
+                          key={log.id}
+                          className="flex flex-col md:flex-row md:justify-between border-b border-slate-800/70 py-1.5 hover:bg-slate-900/60 transition-colors px-1 rounded"
+                        >
+                          <div className="flex items-start gap-2">
+                            <span className="text-teal-400">[{new Date(log.timestamp).toLocaleTimeString()}]</span>
+                            <span className="text-slate-300">{log.message}</span>
+                          </div>
+                          <span className="text-slate-500 text-[10px] md:text-right shrink-0 mt-0.5 md:mt-0">
+                            {simulatedHash}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </motion.section>
+            )}
+
+            {/* TAB 4: LEADERBOARD */}
+            {activeTab === "leaderboard" && (
+              <motion.section
+                key="leaderboard"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.2 }}
+                className="grid grid-cols-1 lg:grid-cols-3 gap-6"
+              >
+                <div className="lg:col-span-2 surface-card p-6 rounded-2xl space-y-6">
+                  <div>
+                    <h2 className="text-lg font-bold text-[#111827]">Top Supporters Leaderboard</h2>
+                    <p className="text-xs text-[#6B7280] mt-1">
+                      Verified donors funding critical clinical interventions.
+                    </p>
+                  </div>
+
+                  {sortedLeaderboard.length === 0 ? (
+                    <div className="p-8 text-center text-xs text-[#6B7280]">No donation transactions registered yet.</div>
+                  ) : (
+                    <div className="space-y-3">
+                      {sortedLeaderboard.map((d, index) => {
+                        const rankLabel = String(index + 1).padStart(2, "0");
+                        const isTop3 = index < 3;
                         return (
-                          <div className="space-y-1.5">
-                            <div className="flex justify-between text-[11px] font-semibold text-[#475569] tabular-nums">
-                              <span>Transit Progress</span>
-                              <span>{percent}%</span>
-                            </div>
-                            <div className="w-full bg-[#F1F5F9] h-1.5 rounded-full overflow-hidden">
-                              <div
-                                className="bg-[#0F766E] h-full rounded-full transition-all duration-300"
-                                style={{ width: `${percent}%` }}
-                              />
-                            </div>
-                            <div className="flex justify-between text-[10px] text-[#64748B] font-mono">
-                              <span>{amb?.vehicleNumber || "Unit"}</span>
-                              <span className="truncate max-w-[150px]">
-                                {hospitals.find((h) => h.id === selectedHospitalId)?.name || "Select Hospital"}
+                          <div
+                            key={index}
+                            className={`border rounded-xl p-4 flex items-center justify-between transition-colors ${index === 0
+                              ? "bg-[#F0FDFA] border-[#99F6E4]"
+                              : "bg-[#FAF9F6] border-[#E5E7EB]"
+                              }`}
+                          >
+                            <div className="flex items-center gap-3.5">
+                              <span
+                                className={`w-8 h-8 rounded-lg flex items-center justify-center text-xs font-mono font-bold ${index === 0
+                                  ? "bg-[#0F766E] text-white"
+                                  : isTop3
+                                    ? "bg-[#111827] text-white"
+                                    : "bg-white border border-[#E5E7EB] text-[#4B5563]"
+                                  }`}
+                              >
+                                {rankLabel}
                               </span>
+                              <div>
+                                <span className="font-semibold text-sm text-[#111827] block">{d.name}</span>
+                                <span className="text-[11px] text-[#6B7280] block">Verified Medical Supporter</span>
+                              </div>
                             </div>
+
+                            <span className="text-base font-bold text-[#111827] tabular-nums">
+                              ₹{d.amount.toLocaleString()}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <div className="surface-card p-6 rounded-2xl space-y-5">
+                  <div className="border-b border-[#E5E7EB] pb-3">
+                    <h2 className="text-sm font-bold text-[#111827]">Recent Contributions</h2>
+                    <p className="text-[11px] text-[#6B7280] mt-0.5">Live public ledger activity</p>
+                  </div>
+
+                  <div className="space-y-4">
+                    {donors.slice(0, 6).map((d) => (
+                      <div key={d.id} className="border-b border-[#E5E7EB] pb-3 last:border-b-0 space-y-1">
+                        <div className="flex justify-between text-xs tabular-nums">
+                          <span className="font-semibold text-[#111827]">{d.name}</span>
+                          <span className="font-bold text-[#059669]">+₹{d.amount.toLocaleString()}</span>
+                        </div>
+                        <p className="text-[11px] text-[#6B7280] line-clamp-1">{d.campaignTitle}</p>
+                        <span className="text-[10px] font-mono text-[#9CA3AF] block">
+                          {new Date(d.timestamp).toLocaleTimeString()}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </motion.section>
+            )}
+
+            {/* TAB 5: AMBULANCE TRACKER */}
+            {activeTab === "ambulance" && (
+              <motion.section
+                key="ambulance"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.2 }}
+                className="space-y-6"
+              >
+                <div className="surface-card p-6 rounded-2xl flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                  <div className="space-y-1">
+                    <h3 className="text-base font-semibold flex items-center gap-2 text-[#111827]">
+                      <span className="w-2 h-2 rounded-full bg-[#059669]" />
+                      <span>GPS Ambulance Telemetry &amp; Hospital Routing</span>
+                    </h3>
+                    <p className="text-xs text-[#6B7280] max-w-2xl leading-relaxed">
+                      Computes spherical distances using the Haversine algorithm to locate your nearest partner hospital and dispatch live clinical transit.
+                    </p>
+                  </div>
+
+                  <div className="shrink-0">
+                    {userLat && userLng ? (
+                      <div className="bg-[#FAF9F6] border border-[#E5E7EB] px-4 py-2.5 rounded-xl text-xs font-mono text-[#111827] flex items-center gap-2">
+                        <MapPin className="w-3.5 h-3.5 text-[#0F766E]" />
+                        <span>
+                          {userLat.toFixed(4)}°N, {userLng.toFixed(4)}°E
+                        </span>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={detectUserLocation}
+                        disabled={isDetectingLocation}
+                        className="bg-[#0F766E] hover:bg-[#115E59] text-white font-semibold px-4 py-2.5 rounded-xl text-xs inline-flex items-center gap-2 transition-colors disabled:opacity-50 cursor-pointer"
+                      >
+                        <Navigation className="w-3.5 h-3.5" />
+                        <span>{isDetectingLocation ? "Locating..." : "Detect Nearest Hospital"}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                  {/* Fleet & Simulator */}
+                  <div className="lg:col-span-1 space-y-6">
+                    <div className="surface-card p-5 rounded-2xl space-y-4">
+                      <span className="text-xs font-mono font-semibold text-[#6B7280] block uppercase tracking-wider">
+                        Active Ambulance Fleet
+                      </span>
+                      <div className="space-y-3">
+                        {ambulances.map((amb) => {
+                          const isSelected = selectedAmbulanceId === amb.id;
+                          return (
+                            <button
+                              key={amb.id}
+                              type="button"
+                              onClick={() => amb.id && setSelectedAmbulanceId(amb.id)}
+                              className={`w-full text-left p-4 rounded-xl border transition-colors flex flex-col space-y-2.5 cursor-pointer ${isSelected
+                                ? "bg-[#F0FDFA] text-[#111827] border-[#0F766E] ring-1 ring-[#0F766E]/20"
+                                : "bg-[#FAF9F6] hover:bg-[#F3F1EC] text-[#111827] border-[#E5E7EB]"
+                                }`}
+                            >
+                              <div className="flex items-center justify-between w-full">
+                                <span className="text-xs font-semibold font-mono">{amb.vehicleNumber}</span>
+                                <span
+                                  className={`text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full border ${amb.status === "In Transit"
+                                    ? "bg-[#F0FDFA] text-[#0F766E] border-[#99F6E4]"
+                                    : amb.status === "Arrived"
+                                      ? "bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]"
+                                      : "bg-amber-50 text-amber-700 border-amber-200"
+                                    }`}
+                                >
+                                  {amb.status}
+                                </span>
+                              </div>
+
+                              <div className="text-xs">
+                                <div className="text-[#4B5563]">
+                                  Driver: <span className="font-semibold text-[#111827]">{amb.driverName}</span>
+                                </div>
+                                <div className={`mt-0.5 font-mono text-[11px] ${isSelected ? "text-[#0F766E]" : "text-[#6B7280]"}`}>
+                                  {amb.lat.toFixed(4)}, {amb.lng.toFixed(4)}
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  initiateRealTimeCall({
+                                    id: amb.id || amb.vehicleNumber,
+                                    targetName: amb.driverName,
+                                    targetPhone: amb.driverPhone,
+                                    contextLabel: "Ambulance Driver",
+                                    ambulanceVehicle: amb.vehicleNumber,
+                                    hospitalName: hospitals.find((h) => h.id === selectedHospitalId)?.name,
+                                  });
+                                }}
+                                disabled={isCallingId === (amb.id || amb.vehicleNumber)}
+                                className={`w-full py-1.5 rounded-lg text-[11px] font-semibold text-center border inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${isSelected
+                                  ? "bg-[#0F766E] border-[#0F766E] text-white hover:bg-[#0D625B]"
+                                  : "bg-white border-[#E5E7EB] text-[#111827] hover:bg-[#FAF9F6]"
+                                  }`}
+                              >
+                                <Phone className="w-3 h-3" />
+                                <span>{isCallingId === (amb.id || amb.vehicleNumber) ? "Calling..." : "Call Driver (Live)"}</span>
+                              </button>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {ambulances.length > 0 && selectedAmbulanceId && (
+                      <div className="surface-card p-5 rounded-2xl space-y-4">
+                        <div>
+                          <h3 className="text-xs font-bold text-[#0F172A] uppercase tracking-wider font-mono">
+                            Emergency Dispatch Control
+                          </h3>
+                          <p className="text-[11px] text-[#64748B] mt-1">
+                            Route {ambulances.find((a) => a.id === selectedAmbulanceId)?.driverName || "selected unit"} to the selected destination hospital.
+                          </p>
+                        </div>
+
+                        {(() => {
+                          const amb = ambulances.find((a) => a.id === selectedAmbulanceId);
+                          const step = amb?.step || 0;
+                          const percent = Math.round((step / 10) * 100);
+
+                          return (
+                            <div className="space-y-1.5">
+                              <div className="flex justify-between text-[11px] font-semibold text-[#475569] tabular-nums">
+                                <span>Transit Progress</span>
+                                <span>{percent}%</span>
+                              </div>
+                              <div className="w-full bg-[#F1F5F9] h-1.5 rounded-full overflow-hidden">
+                                <div
+                                  className="bg-[#0F766E] h-full rounded-full transition-all duration-300"
+                                  style={{ width: `${percent}%` }}
+                                />
+                              </div>
+                              <div className="flex justify-between text-[10px] text-[#64748B] font-mono">
+                                <span>{amb?.vehicleNumber || "Unit"}</span>
+                                <span className="truncate max-w-[150px]">
+                                  {hospitals.find((h) => h.id === selectedHospitalId)?.name || "Select Hospital"}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })()}
+
+                        <div className="space-y-2">
+                          {isSimulating ? (
+                            <button
+                              type="button"
+                              onClick={stopTransitSimulation}
+                              className="w-full bg-rose-600 hover:bg-rose-700 text-white py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+                            >
+                              Abort &amp; Standby
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={startTransitSimulation}
+                              className="w-full bg-[#0F766E] hover:bg-[#115E59] text-white py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+                            >
+                              Dispatch Selected Unit
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={toggleLiveGpsTracking}
+                            className={`w-full py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${liveGpsWatchId !== null
+                              ? "bg-emerald-50 border-emerald-300 text-emerald-800"
+                              : "bg-white border-[#E2E8F0] text-[#0F172A] hover:bg-[#F8FAFC]"
+                              }`}
+                          >
+                            {liveGpsWatchId !== null ? "Stop Live GPS Broadcast" : "Stream Live Device GPS"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Register New Ambulance Unit */}
+                    <form onSubmit={registerAmbulance} className="surface-card p-5 rounded-2xl space-y-3">
+                      <h3 className="text-xs font-bold text-[#0F172A] uppercase tracking-wider font-mono">
+                        Register Ambulance Unit
+                      </h3>
+                      <input
+                        type="text"
+                        placeholder="Vehicle No. (e.g. MH-01-AX-9001)"
+                        value={newAmbVehicle}
+                        onChange={(e) => setNewAmbVehicle(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] text-xs font-mono focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Driver Name"
+                        value={newAmbDriver}
+                        onChange={(e) => setNewAmbDriver(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] text-xs focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Driver Phone"
+                        value={newAmbPhone}
+                        onChange={(e) => setNewAmbPhone(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] text-xs focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                      />
+                      <button
+                        type="submit"
+                        className="w-full py-2 bg-[#0F172A] hover:bg-[#1E293B] text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+                      >
+                        Add to Live Fleet
+                      </button>
+                    </form>
+                  </div>
+
+                  {/* Map & Hospital Locator */}
+                  <div className="lg:col-span-2 space-y-6">
+                    <div className="surface-card p-5 rounded-2xl space-y-4">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#E5E7EB] pb-3">
+                        <div>
+                          <h3 className="text-sm font-bold text-[#111827]">Live Interactive Map</h3>
+                          <p className="text-[11px] text-[#6B7280]">Real-time telemetry coordinates</p>
+                        </div>
+                        {(() => {
+                          const selectedAmb = ambulances.find((a) => a.id === selectedAmbulanceId);
+                          return selectedAmb ? (
+                            <span className="text-[11px] font-mono text-[#4B5563]">
+                              {selectedAmb.lat.toFixed(5)}°N, {selectedAmb.lng.toFixed(5)}°E
+                            </span>
+                          ) : null;
+                        })()}
+                      </div>
+
+                      {(() => {
+                        const selectedAmb = ambulances.find((a) => a.id === selectedAmbulanceId);
+                        const selectedHosp = hospitals.find((h) => h.id === selectedHospitalId);
+
+                        return selectedAmb ? (
+                          <LiveMap
+                            lat={selectedAmb.lat}
+                            lng={selectedAmb.lng}
+                            driverName={selectedAmb.driverName}
+                            vehicleNumber={selectedAmb.vehicleNumber}
+                            hospitalLat={selectedHosp?.lat}
+                            hospitalLng={selectedHosp?.lng}
+                            hospitalName={selectedHosp?.name}
+                            userLat={userLat || undefined}
+                            userLng={userLng || undefined}
+                          />
+                        ) : (
+                          <div className="w-full h-96 rounded-2xl bg-[#F3F1EC] flex items-center justify-center text-xs text-[#6B7280]">
+                            Initializing map...
                           </div>
                         );
                       })()}
-
-                      <div className="space-y-2">
-                        {isSimulating ? (
-                          <button
-                            type="button"
-                            onClick={stopTransitSimulation}
-                            className="w-full bg-rose-600 hover:bg-rose-700 text-white py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
-                          >
-                            Abort &amp; Standby
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={startTransitSimulation}
-                            className="w-full bg-[#0F766E] hover:bg-[#115E59] text-white py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
-                          >
-                            Dispatch Selected Unit
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={toggleLiveGpsTracking}
-                          className={`w-full py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
-                            liveGpsWatchId !== null
-                              ? "bg-emerald-50 border-emerald-300 text-emerald-800"
-                              : "bg-white border-[#E2E8F0] text-[#0F172A] hover:bg-[#F8FAFC]"
-                          }`}
-                        >
-                          {liveGpsWatchId !== null ? "Stop Live GPS Broadcast" : "Stream Live Device GPS"}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Register New Ambulance Unit */}
-                  <form onSubmit={registerAmbulance} className="surface-card p-5 rounded-2xl space-y-3">
-                    <h3 className="text-xs font-bold text-[#0F172A] uppercase tracking-wider font-mono">
-                      Register Ambulance Unit
-                    </h3>
-                    <input
-                      type="text"
-                      placeholder="Vehicle No. (e.g. MH-01-AX-9001)"
-                      value={newAmbVehicle}
-                      onChange={(e) => setNewAmbVehicle(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] text-xs font-mono focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
-                    />
-                    <input
-                      type="text"
-                      placeholder="Driver Name"
-                      value={newAmbDriver}
-                      onChange={(e) => setNewAmbDriver(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] text-xs focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
-                    />
-                    <input
-                      type="text"
-                      placeholder="Driver Phone"
-                      value={newAmbPhone}
-                      onChange={(e) => setNewAmbPhone(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] text-xs focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
-                    />
-                    <button
-                      type="submit"
-                      className="w-full py-2 bg-[#0F172A] hover:bg-[#1E293B] text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer"
-                    >
-                      Add to Live Fleet
-                    </button>
-                  </form>
-                </div>
-
-                {/* Map & Hospital Locator */}
-                <div className="lg:col-span-2 space-y-6">
-                  <div className="surface-card p-5 rounded-2xl space-y-4">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#E5E7EB] pb-3">
-                      <div>
-                        <h3 className="text-sm font-bold text-[#111827]">Live Interactive Map</h3>
-                        <p className="text-[11px] text-[#6B7280]">Real-time telemetry coordinates</p>
-                      </div>
-                      {(() => {
-                        const selectedAmb = ambulances.find((a) => a.id === selectedAmbulanceId);
-                        return selectedAmb ? (
-                          <span className="text-[11px] font-mono text-[#4B5563]">
-                            {selectedAmb.lat.toFixed(5)}°N, {selectedAmb.lng.toFixed(5)}°E
-                          </span>
-                        ) : null;
-                      })()}
                     </div>
 
-                    {(() => {
-                      const selectedAmb = ambulances.find((a) => a.id === selectedAmbulanceId);
-                      const selectedHosp = hospitals.find((h) => h.id === selectedHospitalId);
-
-                      return selectedAmb ? (
-                        <LiveMap
-                          lat={selectedAmb.lat}
-                          lng={selectedAmb.lng}
-                          driverName={selectedAmb.driverName}
-                          vehicleNumber={selectedAmb.vehicleNumber}
-                          hospitalLat={selectedHosp?.lat}
-                          hospitalLng={selectedHosp?.lng}
-                          hospitalName={selectedHosp?.name}
-                          userLat={userLat || undefined}
-                          userLng={userLng || undefined}
-                        />
-                      ) : (
-                        <div className="w-full h-96 rounded-2xl bg-[#F3F1EC] flex items-center justify-center text-xs text-[#6B7280]">
-                          Initializing map...
+                    {/* Hospital Locator */}
+                    <div className="surface-card p-5 rounded-2xl space-y-4">
+                      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-[#E5E7EB] pb-3">
+                        <div>
+                          <h3 className="text-sm font-bold text-[#111827]">Partner Hospital Locator</h3>
+                          <p className="text-[11px] text-[#6B7280]">Haversine distance routing</p>
                         </div>
-                      );
-                    })()}
-                  </div>
 
-                  {/* Hospital Locator */}
-                  <div className="surface-card p-5 rounded-2xl space-y-4">
-                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-[#E5E7EB] pb-3">
-                      <div>
-                        <h3 className="text-sm font-bold text-[#111827]">Partner Hospital Locator</h3>
-                        <p className="text-[11px] text-[#6B7280]">Haversine distance routing</p>
+                        <div className="relative">
+                          <Search className="absolute left-3 top-2.5 w-3.5 h-3.5 text-[#6B7280]" />
+                          <input
+                            type="text"
+                            placeholder="Search hospital..."
+                            value={hospitalSearchQuery}
+                            onChange={(e) => setHospitalSearchQuery(e.target.value)}
+                            className="pl-8 pr-3 py-1.5 rounded-xl border border-[#E5E7EB] focus:outline-none focus:ring-2 focus:ring-[#0F766E] text-xs w-56"
+                          />
+                        </div>
                       </div>
 
-                      <div className="relative">
-                        <Search className="absolute left-3 top-2.5 w-3.5 h-3.5 text-[#6B7280]" />
-                        <input
-                          type="text"
-                          placeholder="Search hospital..."
-                          value={hospitalSearchQuery}
-                          onChange={(e) => setHospitalSearchQuery(e.target.value)}
-                          className="pl-8 pr-3 py-1.5 rounded-xl border border-[#E5E7EB] focus:outline-none focus:ring-2 focus:ring-[#0F766E] text-xs w-56"
-                        />
-                      </div>
-                    </div>
+                      {hospitals.length === 0 ? (
+                        <div className="py-8 text-center space-y-3">
+                          <p className="text-xs text-[#64748B]">No partner hospitals registered in Firestore yet.</p>
+                          <button
+                            type="button"
+                            onClick={seedDemoWorkspace}
+                            disabled={isSeeding}
+                            className="px-4 py-2 bg-[#0F766E] hover:bg-[#115E59] text-white rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50"
+                          >
+                            {isSeeding ? "Initializing..." : "Initialize Hospital & Fleet Network"}
+                          </button>
+                        </div>
+                      ) : (() => {
+                        const filtered = hospitals.filter(
+                          (h) =>
+                            h.name.toLowerCase().includes(hospitalSearchQuery.toLowerCase()) ||
+                            h.address.toLowerCase().includes(hospitalSearchQuery.toLowerCase())
+                        );
 
-                    {hospitals.length === 0 ? (
-                      <div className="py-8 text-center space-y-2">
-                        <p className="text-xs text-[#64748B]">No partner hospitals registered in Firestore yet.</p>
-                        <p className="text-[11px] text-[#94A3B8]">Add hospital documents to the <code className="font-mono">hospitals</code> collection in Firestore.</p>
-                      </div>
-                    ) : (() => {
-                      const filtered = hospitals.filter(
-                        (h) =>
-                          h.name.toLowerCase().includes(hospitalSearchQuery.toLowerCase()) ||
-                          h.address.toLowerCase().includes(hospitalSearchQuery.toLowerCase())
-                      );
+                        const computedHospitals = filtered.map((h) => ({
+                          ...h,
+                          distance:
+                            userLat !== null && userLng !== null
+                              ? getDistanceFromLatLonInKm(userLat, userLng, h.lat, h.lng)
+                              : null,
+                        }));
 
-                      const computedHospitals = filtered.map((h) => ({
-                        ...h,
-                        distance:
-                          userLat !== null && userLng !== null
-                            ? getDistanceFromLatLonInKm(userLat, userLng, h.lat, h.lng)
-                            : null,
-                      }));
+                        if (userLat !== null && userLng !== null) {
+                          computedHospitals.sort((a, b) => (a.distance || 0) - (b.distance || 0));
+                        }
 
-                      if (userLat !== null && userLng !== null) {
-                        computedHospitals.sort((a, b) => (a.distance || 0) - (b.distance || 0));
-                      }
+                        const minDistanceHospId =
+                          computedHospitals.length && userLat !== null ? computedHospitals[0].id : null;
 
-                      const minDistanceHospId =
-                        computedHospitals.length && userLat !== null ? computedHospitals[0].id : null;
+                        return (
+                          <div className="space-y-3 max-h-72 overflow-y-auto pr-1">
+                            {computedHospitals.map((h) => {
+                              const isTarget = selectedHospitalId === h.id;
+                              const isNearest = h.id === minDistanceHospId;
 
-                      return (
-                        <div className="space-y-3 max-h-72 overflow-y-auto pr-1">
-                          {computedHospitals.map((h) => {
-                            const isTarget = selectedHospitalId === h.id;
-                            const isNearest = h.id === minDistanceHospId;
-
-                            return (
-                              <div
-                                key={h.id}
-                                className={`border rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-4 transition-colors ${isTarget
+                              return (
+                                <div
+                                  key={h.id}
+                                  className={`border rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-4 transition-colors ${isTarget
                                     ? "bg-[#F0FDFA] border-[#99F6E4]"
                                     : "bg-[#FAF9F6] border-[#E5E7EB] hover:bg-[#F3F1EC]"
-                                  }`}
-                              >
-                                <div className="space-y-1">
-                                  <div className="flex items-center flex-wrap gap-2">
-                                    <span className="text-xs font-semibold text-[#111827]">{h.name}</span>
-                                    {isNearest && (
-                                      <span className="text-[10px] font-semibold bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0] px-2 py-0.5 rounded-full">
-                                        Nearest
-                                      </span>
-                                    )}
-                                    {isTarget && (
-                                      <span className="text-[10px] font-semibold bg-[#0F766E] text-white px-2 py-0.5 rounded-full">
-                                        Selected Destination
-                                      </span>
-                                    )}
-                                  </div>
-                                  <span className="text-[11px] text-[#6B7280] block">{h.address}</span>
-                                  <span className="text-[11px] font-mono text-[#6B7280] block">{h.phone}</span>
-                                </div>
-
-                                <div className="flex items-center gap-4 shrink-0">
-                                  {h.distance !== null && (
-                                    <div className="text-right tabular-nums">
-                                      <span className="text-[10px] text-[#6B7280] block">Distance</span>
-                                      <span className="text-xs font-bold text-[#111827] font-mono">
-                                        {h.distance.toFixed(2)} km
-                                      </span>
+                                    }`}
+                                >
+                                  <div className="space-y-1">
+                                    <div className="flex items-center flex-wrap gap-2">
+                                      <span className="text-xs font-semibold text-[#111827]">{h.name}</span>
+                                      {isNearest && (
+                                        <span className="text-[10px] font-semibold bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0] px-2 py-0.5 rounded-full">
+                                          Nearest
+                                        </span>
+                                      )}
+                                      {isTarget && (
+                                        <span className="text-[10px] font-semibold bg-[#0F766E] text-white px-2 py-0.5 rounded-full">
+                                          Selected Destination
+                                        </span>
+                                      )}
                                     </div>
-                                  )}
+                                    <span className="text-[11px] text-[#6B7280] block">{h.address}</span>
+                                    <span className="text-[11px] font-mono text-[#6B7280] block">{h.phone}</span>
+                                  </div>
 
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      initiateRealTimeCall({
-                                        id: h.id || h.name,
-                                        targetName: h.name,
-                                        targetPhone: h.phone,
-                                        contextLabel: "Hospital Desk",
-                                        hospitalName: h.name,
-                                      })
-                                    }
-                                    className="px-2.5 py-2 rounded-lg text-xs font-semibold border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] text-[#0F172A] inline-flex items-center gap-1 cursor-pointer"
-                                  >
-                                    <Phone className="w-3 h-3 text-[#0F766E]" />
-                                    <span>Call</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={async () => {
-                                      if (!h.id) return;
-                                      setSelectedHospitalId(h.id);
-                                      await addDoc(collection(db, "logs"), {
-                                        type: "transit",
-                                        message: `Target emergency hospital set to ${h.name}. Coordinates loaded to fleet telemetry.`,
-                                        timestamp: new Date().toISOString(),
-                                      });
-                                      showToast(`Destination set to ${h.name}`, "success");
-                                    }}
-                                    className={`px-3 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${isTarget
+                                  <div className="flex items-center gap-4 shrink-0">
+                                    {h.distance !== null && (
+                                      <div className="text-right tabular-nums">
+                                        <span className="text-[10px] text-[#6B7280] block">Distance</span>
+                                        <span className="text-xs font-bold text-[#111827] font-mono">
+                                          {h.distance.toFixed(2)} km
+                                        </span>
+                                      </div>
+                                    )}
+
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        initiateRealTimeCall({
+                                          id: h.id || h.name,
+                                          targetName: h.name,
+                                          targetPhone: h.phone,
+                                          contextLabel: "Hospital Desk",
+                                          hospitalName: h.name,
+                                        })
+                                      }
+                                      className="px-2.5 py-2 rounded-lg text-xs font-semibold border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] text-[#0F172A] inline-flex items-center gap-1 cursor-pointer"
+                                    >
+                                      <Phone className="w-3 h-3 text-[#0F766E]" />
+                                      <span>Call</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        if (!h.id) return;
+                                        setSelectedHospitalId(h.id);
+                                        await addDoc(collection(db, "logs"), {
+                                          type: "transit",
+                                          message: `Target emergency hospital set to ${h.name}. Coordinates loaded to fleet telemetry.`,
+                                          timestamp: new Date().toISOString(),
+                                        });
+                                        showToast(`Destination set to ${h.name}`, "success");
+                                      }}
+                                      className={`px-3 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${isTarget
                                         ? "bg-[#0F766E] border-[#0F766E] text-white"
                                         : "bg-white border-[#E5E7EB] text-[#111827] hover:bg-[#F3F1EC]"
-                                      }`}
-                                  >
-                                    {isTarget ? "Destination Set" : "Set Destination"}
-                                  </button>
+                                        }`}
+                                    >
+                                      {isTarget ? "Destination Set" : "Set Destination"}
+                                    </button>
+                                  </div>
                                 </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      );
-                    })()}
-                  </div>
-                </div>
-              </div>
-            </motion.section>
-          )}
-
-          {/* TAB 6: ERP RECEIPTS */}
-          {activeTab === "receipts" && (
-            <motion.section
-              key="receipts"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.2 }}
-              className="space-y-6"
-            >
-              <div className="surface-card p-6 rounded-2xl flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-                <div>
-                  <h2 className="text-lg font-bold text-[#111827]">ERP Medical Receipts &amp; 80G Vault</h2>
-                  <p className="text-xs text-[#6B7280] mt-1">
-                    Permanent audit ledger storing itemized hospital billing nodes, cryptographic hashes, and 80G certificates.
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-[#065F46] bg-[#ECFDF5] border border-[#A7F3D0] px-3 py-1.5 rounded-full inline-flex items-center gap-1.5">
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    80G Compliant
-                  </span>
-                  <span className="text-xs font-semibold text-[#0F766E] bg-[#F0FDFA] border border-[#CCFBF1] px-3 py-1.5 rounded-full tabular-nums">
-                    {receipts.length} Receipts
-                  </span>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {receipts.map((rcp) => (
-                  <div
-                    key={rcp.id || rcp.receiptId}
-                    className="surface-card surface-card-hover p-6 rounded-2xl space-y-4"
-                  >
-                    <div className="flex justify-between items-start border-b border-[#E5E7EB] pb-3.5">
-                      <div>
-                        <span className="text-[10px] font-mono font-semibold text-[#0F766E] uppercase tracking-wider block">
-                          {rcp.taxExemptionCode}
-                        </span>
-                        <h3 className="font-bold text-sm text-[#111827] mt-0.5">{rcp.receiptId}</h3>
-                        <p className="text-xs text-[#6B7280]">{rcp.hospitalName}</p>
-                      </div>
-                      <span className="px-2.5 py-1 bg-[#ECFDF5] text-[#065F46] text-xs font-semibold rounded-lg border border-[#A7F3D0] tabular-nums">
-                        ₹{rcp.amountInr.toLocaleString()} ({rcp.amountEth})
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-4 text-xs">
-                      <div className="space-y-0.5">
-                        <span className="text-[10px] font-mono text-[#6B7280] uppercase">Patient Beneficiary</span>
-                        <p className="font-semibold text-[#111827]">{rcp.patientName}</p>
-                        <span className="text-[11px] font-mono text-[#6B7280]">{rcp.patientId}</span>
-                      </div>
-                      <div className="space-y-0.5">
-                        <span className="text-[10px] font-mono text-[#6B7280] uppercase">Supporter</span>
-                        <p className="font-semibold text-[#111827]">{rcp.donorName}</p>
-                        <span className="text-[11px] font-mono text-[#0F766E] uppercase">{rcp.paymentMethod}</span>
-                      </div>
-                    </div>
-
-                    <div className="bg-[#FAF9F6] p-3.5 rounded-xl border border-[#E5E7EB] space-y-2">
-                      <div className="flex justify-between text-[11px] font-semibold text-[#111827]">
-                        <span>Hospital Billing Deposit</span>
-                        <span>60% Direct Escrow</span>
-                      </div>
-                      <div className="w-full h-1.5 bg-[#E5E7EB] rounded-full overflow-hidden flex">
-                        <div className="h-full bg-[#0F766E]" style={{ width: "60%" }} />
-                        <div className="h-full bg-[#059669]" style={{ width: "20%" }} />
-                        <div className="h-full bg-[#0284C7]" style={{ width: "20%" }} />
-                      </div>
-                      <div className="flex justify-between text-[10px] text-[#6B7280]">
-                        <span>Pharmacy &amp; ICU: 20%</span>
-                        <span>Post-Op Recovery: 20%</span>
-                      </div>
-                    </div>
-
-                    <div className="pt-1 flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-mono text-[#6B7280] truncate max-w-[200px]">
-                        {rcp.txHash}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedReceipt(rcp)}
-                        className="px-3.5 py-2 bg-[#111827] hover:bg-[#1F2937] text-white rounded-xl text-xs font-semibold transition-colors inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-                      >
-                        <Printer className="w-3.5 h-3.5" />
-                        <span>80G Certificate</span>
-                      </button>
+                              );
+                            })}
+                          </div>
+                        );
+                      })()}
                     </div>
                   </div>
-                ))}
-              </div>
-            </motion.section>
-          )}
-
-          {/* TAB 7: AI TRIAGE */}
-          {activeTab === "triage" && (
-            <motion.section
-              key="triage"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.2 }}
-              className="space-y-6"
-            >
-              <div className="surface-card p-6 rounded-2xl flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-                <div>
-                  <h2 className="text-lg font-bold text-[#111827]">AI Emergency Triage &amp; Cost Estimator</h2>
-                  <p className="text-xs text-[#6B7280] mt-1">
-                    Compute ICD-10 medical coding, projected ICU duration, and CSR matching pools.
-                  </p>
                 </div>
-                <span className="text-xs font-semibold text-[#0F766E] bg-[#F0FDFA] border border-[#CCFBF1] px-3.5 py-1.5 rounded-full inline-flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>RAG AI Triage Active</span>
-                </span>
-              </div>
+              </motion.section>
+            )}
 
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                <div className="surface-card p-6 rounded-2xl space-y-5">
-                  <h3 className="text-xs font-mono font-bold text-[#111827] uppercase tracking-wider border-b border-[#E5E7EB] pb-3">
-                    Clinical Assessment Intake
-                  </h3>
-
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      const metrics = calculateTriageMetrics(triageDisease, triageSeverity, triageHospital);
-                      setTriageResult({
-                        patientName: triagePatientName || "Emergency Patient",
-                        disease: triageDisease,
-                        symptomSeverity: triageSeverity,
-                        hospitalName: triageHospital,
-                        ...metrics,
-                        timestamp: new Date().toISOString(),
-                      });
-                    }}
-                    className="space-y-4"
-                  >
-                    <div>
-                      <label className="text-[11px] font-semibold text-[#4B5563] block mb-1.5">
-                        Patient Identifier (Optional)
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="e.g. Aarav Sharma"
-                        value={triagePatientName}
-                        onChange={(e) => setTriagePatientName(e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] text-xs focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="text-[11px] font-semibold text-[#4B5563] block mb-1.5">
-                        Diagnostic Condition
-                      </label>
-                      <select
-                        value={triageDisease}
-                        onChange={(e) => setTriageDisease(e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] text-xs focus:outline-none focus:ring-2 focus:ring-[#0F766E] bg-white"
-                      >
-                        <option value="Acute Lymphoblastic Leukemia">Acute Lymphoblastic Leukemia (Oncology)</option>
-                        <option value="Cardiac Bypass">Cardiac Bypass Surgery (Cardiology)</option>
-                        <option value="Spinal Reconstructive Surgery">Spinal Reconstructive Surgery (Orthopedics)</option>
-                        <option value="Brain Tumor">Brain Tumor Resection (Neurosurgery)</option>
-                        <option value="Kidney Transplant">Kidney Transplant (Nephrology)</option>
-                        <option value="Liver Transplant">Liver Transplant (Hepatology)</option>
-                        <option value="Severe Burn Trauma">Severe Burn Trauma (Trauma &amp; Plastic)</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <div className="flex justify-between text-[11px] font-semibold text-[#4B5563] mb-1.5 tabular-nums">
-                        <span>Symptom Severity</span>
-                        <span className="text-[#0F766E]">{triageSeverity} / 10</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={1}
-                        max={10}
-                        value={triageSeverity}
-                        onChange={(e) => setTriageSeverity(Number(e.target.value))}
-                        className="w-full accent-[#0F766E] cursor-pointer"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="text-[11px] font-semibold text-[#4B5563] block mb-1.5">
-                        Target Hospital Facility
-                      </label>
-                      {hospitals.length > 0 ? (
-                        <select
-                          value={triageHospital}
-                          onChange={(e) => setTriageHospital(e.target.value)}
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] text-xs focus:outline-none focus:ring-2 focus:ring-[#0F766E] bg-white"
-                        >
-                          {hospitals.map((h) => (
-                            <option key={h.id} value={h.name}>
-                              {h.name}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <input
-                          type="text"
-                          placeholder="Enter hospital facility name"
-                          value={triageHospital}
-                          onChange={(e) => setTriageHospital(e.target.value)}
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] text-xs focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
-                        />
-                      )}
-                    </div>
-
-                    <label className="flex items-center justify-between p-3 bg-[#FAF9F6] rounded-xl border border-[#E5E7EB] cursor-pointer">
-                      <span className="text-xs font-medium text-[#111827]">Zero-Knowledge Privacy Mask</span>
-                      <input
-                        type="checkbox"
-                        checked={isZkAnonymous}
-                        onChange={(e) => setIsZkAnonymous(e.target.checked)}
-                        className="w-4 h-4 accent-[#0F766E] rounded cursor-pointer"
-                      />
-                    </label>
-
-                    <button
-                      type="submit"
-                      className="w-full py-3 bg-[#0F766E] hover:bg-[#115E59] text-white rounded-xl text-xs font-semibold shadow-sm transition-colors cursor-pointer flex items-center justify-center gap-2"
-                    >
-                      <Sparkles className="w-4 h-4" />
-                      <span>Run AI Triage Assessment</span>
-                    </button>
-                  </form>
-                </div>
-
-                <div className="lg:col-span-2">
-                  {triageResult ? (
-                    <div className="surface-card p-6 rounded-2xl space-y-6">
-                      <div className="flex justify-between items-start border-b border-[#E5E7EB] pb-4">
-                        <div>
-                          <span className="px-2.5 py-1 bg-[#F0FDFA] border border-[#CCFBF1] text-[#0F766E] text-[11px] font-mono font-semibold rounded-md">
-                            {triageResult.icdCode}
-                          </span>
-                          <h3 className="text-lg font-bold text-[#111827] mt-2">
-                            {isZkAnonymous
-                              ? `ZK-Verified Patient (#${(((triageResult.patientName || "Anon")
-                                .split("")
-                                .reduce((acc: number, c: string) => acc + c.charCodeAt(0), 0) *
-                                19) %
-                                9000) +
-                              1000
-                              })`
-                              : triageResult.patientName}
-                          </h3>
-                          <p className="text-xs text-[#6B7280]">
-                            {triageResult.disease} &middot; {triageResult.hospitalName}
-                          </p>
-                        </div>
-
-                        <span
-                          className={`px-3 py-1 rounded-full text-xs font-semibold ${triageResult.urgencyLevel === "Critical"
-                              ? "bg-rose-50 text-rose-700 border border-rose-200"
-                              : "bg-amber-50 text-amber-700 border border-amber-200"
-                            }`}
-                        >
-                          {triageResult.urgencyLevel} Urgency
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                        <div className="p-4 bg-[#FAF9F6] rounded-xl border border-[#E5E7EB] space-y-1">
-                          <span className="text-[10px] font-mono text-[#6B7280] uppercase">Estimated Expense</span>
-                          <p className="text-sm font-bold text-[#0F766E] tabular-nums">
-                            {triageResult.estimatedCostRange}
-                          </p>
-                        </div>
-
-                        <div className="p-4 bg-[#FAF9F6] rounded-xl border border-[#E5E7EB] space-y-1">
-                          <span className="text-[10px] font-mono text-[#6B7280] uppercase">Projected ICU Stay</span>
-                          <p className="text-sm font-bold text-[#111827] tabular-nums">
-                            {triageResult.icuDays} Days ICU Ward
-                          </p>
-                        </div>
-
-                        <div className="p-4 bg-[#FAF9F6] rounded-xl border border-[#E5E7EB] space-y-1">
-                          <span className="text-[10px] font-mono text-[#6B7280] uppercase">Matched CSR Pool</span>
-                          <p className="text-xs font-semibold text-[#059669]">{triageResult.recommendedCSR}</p>
-                        </div>
-                      </div>
-
-                      <div className="p-4 bg-[#F0FDFA] rounded-xl border border-[#CCFBF1] space-y-1.5">
-                        <h4 className="text-xs font-semibold text-[#0F766E] uppercase font-mono">
-                          Clinical Verification Recommendation
-                        </h4>
-                        <p className="text-xs text-[#111827] leading-relaxed">
-                          Recommended crowdfunding target: ₹{triageResult.suggestedTarget.toLocaleString()}. Funds settle via 3-tranche escrow (30% admission deposit, 40% surgical execution, 30% discharge clearance).
-                        </p>
-                      </div>
-
-                      <div className="flex justify-end">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPatientName(
-                              isZkAnonymous
-                                ? `ZK-Verified Patient (#${Math.floor(1000 + Math.random() * 9000)})`
-                                : triageResult.patientName
-                            );
-                            setTitle(`Urgent Medical Treatment & Surgery for ${triageResult.disease}`);
-                            setDisease(triageResult.disease);
-                            setHospitalName(triageResult.hospitalName);
-                            setTargetAmount(triageResult.suggestedTarget);
-                            setActiveTab("patient");
-                          }}
-                          className="px-5 py-2.5 bg-[#0F766E] hover:bg-[#115E59] text-white font-semibold text-xs rounded-xl shadow-sm transition-colors cursor-pointer inline-flex items-center gap-2"
-                        >
-                          <Plus className="w-4 h-4" />
-                          <span>Convert to Crowdfunding Appeal</span>
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="surface-card p-12 rounded-2xl text-center space-y-3 h-full flex flex-col items-center justify-center">
-                      <Sparkles className="w-9 h-9 text-[#0F766E]" />
-                      <h3 className="text-sm font-bold text-[#111827]">Run AI Triage Assessment</h3>
-                      <p className="text-xs text-[#6B7280] max-w-md">
-                        Select diagnostic condition and severity score on the left to compute ICD-10 medical coding, ICU duration, and cost estimates.
-                      </p>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </motion.section>
-          )}
-        </AnimatePresence>
-      </main>
-
-      {/* MODAL: CAMPAIGN DETAILS & AUDITS */}
-      <AnimatePresence>
-        {selectedCampaign && !isPaymentModalOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 overflow-y-auto bg-[#111827]/60 backdrop-blur-xs flex items-center justify-center p-4"
-          >
-            <motion.div
-              initial={{ opacity: 0, scale: 0.97, y: 8 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.97, y: 8 }}
-              className="bg-white rounded-2xl border border-[#E5E7EB] max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-6 shadow-2xl relative"
-            >
-              <button
-                type="button"
-                onClick={() => setSelectedCampaign(null)}
-                className="absolute right-5 top-5 p-2 text-[#6B7280] hover:text-[#111827] rounded-xl hover:bg-[#F3F1EC] transition-colors cursor-pointer"
+            {/* TAB 6: ERP RECEIPTS */}
+            {activeTab === "receipts" && (
+              <motion.section
+                key="receipts"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.2 }}
+                className="space-y-6"
               >
-                <X className="w-5 h-5" />
-              </button>
-
-              <div>
-                <div className="flex flex-wrap items-center gap-2 mb-2">
-                  <span className="text-[11px] font-semibold bg-[#F0FDFA] text-[#0F766E] px-2.5 py-0.5 rounded-full border border-[#CCFBF1] inline-flex items-center gap-1">
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    {calculateTrustScore(selectedCampaign)}% Trust
-                  </span>
-                  <span
-                    className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${getUrgencyCategory(calculateUrgencyScore(selectedCampaign)).bgColor
-                      } ${getUrgencyCategory(calculateUrgencyScore(selectedCampaign)).color}`}
-                  >
-                    {getUrgencyCategory(calculateUrgencyScore(selectedCampaign)).label} Priority
-                  </span>
-                </div>
-                <h3 className="text-lg font-bold text-[#111827] leading-snug pr-8">{selectedCampaign.title}</h3>
-                <span className="text-xs text-[#6B7280] flex items-center gap-1.5 mt-1">
-                  <Building2 className="w-3.5 h-3.5" />
-                  {selectedCampaign.hospitalName}
-                </span>
-              </div>
-
-              <div className="space-y-1.5">
-                <span className="text-xs font-semibold text-[#111827] block">Case Appeal Summary</span>
-                <p className="text-xs text-[#4B5563] leading-relaxed bg-[#FAF9F6] p-4 rounded-xl border border-[#E5E7EB]">
-                  &ldquo;{selectedCampaign.story}&rdquo;
-                </p>
-              </div>
-
-              {/* Trust Verification Matrix */}
-              <div className="bg-[#0B1120] text-white p-5 rounded-2xl space-y-4 font-mono">
-                <div className="flex items-center gap-2 border-b border-slate-800 pb-2.5">
-                  <Sparkles className="w-4 h-4 text-teal-400" />
-                  <h4 className="text-xs font-semibold uppercase tracking-wider text-teal-300">
-                    Hospital Partner Verification Matrix
-                  </h4>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-[11px]">
-                  <div className="space-y-1.5">
-                    <div className="flex justify-between">
-                      <span className="text-slate-400">Document Auditing</span>
-                      <span className={selectedCampaign.hasDocument ? "text-emerald-400 font-semibold" : "text-slate-500"}>
-                        {selectedCampaign.hasDocument ? "OCR ATTACHED (+15%)" : "MISSING"}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-400">Hospital Check</span>
-                      <span className={selectedCampaign.isHospitalVerified ? "text-emerald-400 font-semibold" : "text-slate-500"}>
-                        {selectedCampaign.isHospitalVerified ? "DOCTOR SIGNED (+20%)" : "PENDING"}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-400">AI Case Synthesis</span>
-                      <span className={selectedCampaign.hasAIStory ? "text-emerald-400 font-semibold" : "text-slate-500"}>
-                        {selectedCampaign.hasAIStory ? "ACTIVE (+15%)" : "INACTIVE"}
-                      </span>
-                    </div>
+                <div className="surface-card p-6 rounded-2xl flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                  <div>
+                    <h2 className="text-lg font-bold text-[#111827]">ERP Medical Receipts &amp; 80G Vault</h2>
+                    <p className="text-xs text-[#6B7280] mt-1">
+                      Permanent audit ledger storing itemized hospital billing nodes, cryptographic hashes, and 80G certificates.
+                    </p>
                   </div>
-
-                  <div className="border-t md:border-t-0 md:border-l border-slate-800 pt-2 md:pt-0 md:pl-4 space-y-1">
-                    <span className="text-slate-400 uppercase block text-[10px]">Treatment Status</span>
-                    <div className="flex items-center gap-2 mt-1">
-                      <span className="w-2 h-2 rounded-full bg-teal-400" />
-                      <span className="font-semibold text-white text-xs">
-                        {selectedCampaign.surgeryStatus || "Scheduled"}
-                      </span>
-                    </div>
-                    <span className="text-slate-400 block text-[10px] mt-1">
-                      Splits: Surgery {(selectedCampaign.expenseBreakdown || expenseBreakdown).surgery}%, Medicine {(selectedCampaign.expenseBreakdown || expenseBreakdown).medicines}%, ICU {(selectedCampaign.expenseBreakdown || expenseBreakdown).icu}%
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-[#065F46] bg-[#ECFDF5] border border-[#A7F3D0] px-3 py-1.5 rounded-full inline-flex items-center gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      80G Compliant
+                    </span>
+                    <span className="text-xs font-semibold text-[#0F766E] bg-[#F0FDFA] border border-[#CCFBF1] px-3 py-1.5 rounded-full tabular-nums">
+                      {receipts.length} Receipts
                     </span>
                   </div>
                 </div>
-              </div>
 
-              {/* RAG AI Medical Auditor */}
-              <div className="bg-[#FAF9F6] border border-[#E5E7EB] p-5 rounded-2xl text-[#111827] space-y-4">
-                <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-2.5">
-                  <div className="flex items-center gap-2 text-[#0F766E]">
-                    <ShieldCheck className="w-4 h-4" />
-                    <span className="text-xs font-mono font-semibold uppercase tracking-wider">RAG AI Medical Claims Auditor</span>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  {receipts.map((rcp) => (
+                    <div
+                      key={rcp.id || rcp.receiptId}
+                      className="surface-card surface-card-hover p-6 rounded-2xl space-y-4"
+                    >
+                      <div className="flex justify-between items-start border-b border-[#E5E7EB] pb-3.5">
+                        <div>
+                          <span className="text-[10px] font-mono font-semibold text-[#0F766E] uppercase tracking-wider block">
+                            {rcp.taxExemptionCode}
+                          </span>
+                          <h3 className="font-bold text-sm text-[#111827] mt-0.5">{rcp.receiptId}</h3>
+                          <p className="text-xs text-[#6B7280]">{rcp.hospitalName}</p>
+                        </div>
+                        <span className="px-2.5 py-1 bg-[#ECFDF5] text-[#065F46] text-xs font-semibold rounded-lg border border-[#A7F3D0] tabular-nums">
+                          ₹{rcp.amountInr.toLocaleString()} ({rcp.amountEth})
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-4 text-xs">
+                        <div className="space-y-0.5">
+                          <span className="text-[10px] font-mono text-[#6B7280] uppercase">Patient Beneficiary</span>
+                          <p className="font-semibold text-[#111827]">{rcp.patientName}</p>
+                          <span className="text-[11px] font-mono text-[#6B7280]">{rcp.patientId}</span>
+                        </div>
+                        <div className="space-y-0.5">
+                          <span className="text-[10px] font-mono text-[#6B7280] uppercase">Supporter</span>
+                          <p className="font-semibold text-[#111827]">{rcp.donorName}</p>
+                          <span className="text-[11px] font-mono text-[#0F766E] uppercase">{rcp.paymentMethod}</span>
+                        </div>
+                      </div>
+
+                      <div className="bg-[#FAF9F6] p-3.5 rounded-xl border border-[#E5E7EB] space-y-2">
+                        <div className="flex justify-between text-[11px] font-semibold text-[#111827]">
+                          <span>Hospital Billing Deposit</span>
+                          <span>60% Direct Escrow</span>
+                        </div>
+                        <div className="w-full h-1.5 bg-[#E5E7EB] rounded-full overflow-hidden flex">
+                          <div className="h-full bg-[#0F766E]" style={{ width: "60%" }} />
+                          <div className="h-full bg-[#059669]" style={{ width: "20%" }} />
+                          <div className="h-full bg-[#0284C7]" style={{ width: "20%" }} />
+                        </div>
+                        <div className="flex justify-between text-[10px] text-[#6B7280]">
+                          <span>Pharmacy &amp; ICU: 20%</span>
+                          <span>Post-Op Recovery: 20%</span>
+                        </div>
+                      </div>
+
+                      <div className="pt-1 flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-mono text-[#6B7280] truncate max-w-[200px]">
+                          {rcp.txHash}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedReceipt(rcp)}
+                          className="px-3.5 py-2 bg-[#111827] hover:bg-[#1F2937] text-white rounded-xl text-xs font-semibold transition-colors inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          <span>80G Certificate</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </motion.section>
+            )}
+
+            {/* TAB 7: AI TRIAGE */}
+            {activeTab === "triage" && (
+              <motion.section
+                key="triage"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.2 }}
+                className="space-y-6"
+              >
+                <div className="surface-card p-6 rounded-2xl flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                  <div>
+                    <h2 className="text-lg font-bold text-[#111827]">AI Emergency Triage &amp; Cost Estimator</h2>
+                    <p className="text-xs text-[#6B7280] mt-1">
+                      Compute ICD-10 medical coding, projected ICU duration, and CSR matching pools.
+                    </p>
                   </div>
-                  <span className="text-[10px] font-mono text-[#6B7280] bg-white px-2 py-0.5 rounded border border-[#E5E7EB]">
-                    Node V3.0
+                  <span className="text-xs font-semibold text-[#0F766E] bg-[#F0FDFA] border border-[#CCFBF1] px-3.5 py-1.5 rounded-full inline-flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>RAG AI Triage Active</span>
                   </span>
                 </div>
 
-                {selectedCampaign.aiTrustScore ? (
-                  <div className="space-y-3.5">
-                    <div className="grid grid-cols-2 gap-3.5">
-                      <div className="bg-white border border-[#E5E7EB] p-3 rounded-xl text-center">
-                        <span className="text-[10px] font-mono text-[#6B7280] block uppercase">AI Trust Index</span>
-                        <span className="text-xl font-bold text-[#059669] block mt-1 tabular-nums">
-                          {selectedCampaign.aiTrustScore}%
-                        </span>
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                  <div className="surface-card p-6 rounded-2xl space-y-5">
+                    <h3 className="text-xs font-mono font-bold text-[#111827] uppercase tracking-wider border-b border-[#E5E7EB] pb-3">
+                      Clinical Assessment Intake
+                    </h3>
+
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const metrics = calculateTriageMetrics(triageDisease, triageSeverity, triageHospital);
+                        setTriageResult({
+                          patientName: triagePatientName || "Emergency Patient",
+                          disease: triageDisease,
+                          symptomSeverity: triageSeverity,
+                          hospitalName: triageHospital,
+                          ...metrics,
+                          timestamp: new Date().toISOString(),
+                        });
+                      }}
+                      className="space-y-4"
+                    >
+                      <div>
+                        <label className="text-[11px] font-semibold text-[#4B5563] block mb-1.5">
+                          Patient Identifier (Optional)
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="e.g. Aarav Sharma"
+                          value={triagePatientName}
+                          onChange={(e) => setTriagePatientName(e.target.value)}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] text-xs focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                        />
                       </div>
-                      <div className="bg-white border border-[#E5E7EB] p-3 rounded-xl text-center">
-                        <span className="text-[10px] font-mono text-[#6B7280] block uppercase">Fraud Risk Rate</span>
-                        <span
-                          className={`text-xl font-bold block mt-1 tabular-nums ${selectedCampaign.aiFraudProbability && selectedCampaign.aiFraudProbability > 30
-                              ? "text-rose-600"
-                              : "text-[#0F766E]"
-                            }`}
+
+                      <div>
+                        <label className="text-[11px] font-semibold text-[#4B5563] block mb-1.5">
+                          Diagnostic Condition
+                        </label>
+                        <select
+                          value={triageDisease}
+                          onChange={(e) => setTriageDisease(e.target.value)}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] text-xs focus:outline-none focus:ring-2 focus:ring-[#0F766E] bg-white"
                         >
-                          {selectedCampaign.aiFraudProbability || 0}%
-                        </span>
+                          <option value="Acute Lymphoblastic Leukemia">Acute Lymphoblastic Leukemia (Oncology)</option>
+                          <option value="Cardiac Bypass">Cardiac Bypass Surgery (Cardiology)</option>
+                          <option value="Spinal Reconstructive Surgery">Spinal Reconstructive Surgery (Orthopedics)</option>
+                          <option value="Brain Tumor">Brain Tumor Resection (Neurosurgery)</option>
+                          <option value="Kidney Transplant">Kidney Transplant (Nephrology)</option>
+                          <option value="Liver Transplant">Liver Transplant (Hepatology)</option>
+                          <option value="Severe Burn Trauma">Severe Burn Trauma (Trauma &amp; Plastic)</option>
+                        </select>
                       </div>
-                    </div>
 
-                    <div className="bg-white p-4 rounded-xl border border-[#E5E7EB] text-xs leading-relaxed space-y-1.5">
-                      <div className="text-[#0F766E] font-semibold">Clinical Alignment Audit Report</div>
-                      <p className="text-[#4B5563]">
-                        &ldquo;{selectedCampaign.aiAuditReport || "Approved by AI auditor without clinical anomalies."}&rdquo;
-                      </p>
-                    </div>
+                      <div>
+                        <div className="flex justify-between text-[11px] font-semibold text-[#4B5563] mb-1.5 tabular-nums">
+                          <span>Symptom Severity</span>
+                          <span className="text-[#0F766E]">{triageSeverity} / 10</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={1}
+                          max={10}
+                          value={triageSeverity}
+                          onChange={(e) => setTriageSeverity(Number(e.target.value))}
+                          className="w-full accent-[#0F766E] cursor-pointer"
+                        />
+                      </div>
 
-                    <button
-                      type="button"
-                      onClick={() => runRAGAudit(selectedCampaign)}
-                      disabled={isAuditing}
-                      className="w-full bg-white hover:bg-[#F3F1EC] text-[#0F766E] py-2.5 rounded-xl text-xs font-semibold transition-colors border border-[#E5E7EB] flex items-center justify-center gap-2 cursor-pointer"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 ${isAuditing ? "animate-spin" : ""}`} />
-                      <span>{isAuditing ? "Re-Auditing..." : "Run RAG Auditor Re-Scan"}</span>
-                    </button>
-                  </div>
-                ) : (
-                  <div className="space-y-3.5">
-                    <p className="text-xs text-[#4B5563] bg-white p-3 rounded-xl border border-[#E5E7EB] leading-relaxed">
-                      Cross-check clinical guidelines, drug standards, and partner hospital fee grids against the patient appeal.
-                    </p>
+                      <div>
+                        <label className="text-[11px] font-semibold text-[#4B5563] block mb-1.5">
+                          Target Hospital Facility
+                        </label>
+                        {hospitals.length > 0 ? (
+                          <select
+                            value={triageHospital}
+                            onChange={(e) => setTriageHospital(e.target.value)}
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] text-xs focus:outline-none focus:ring-2 focus:ring-[#0F766E] bg-white"
+                          >
+                            {hospitals.map((h) => (
+                              <option key={h.id} value={h.name}>
+                                {h.name}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            type="text"
+                            placeholder="Enter hospital facility name"
+                            value={triageHospital}
+                            onChange={(e) => setTriageHospital(e.target.value)}
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] text-xs focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                          />
+                        )}
+                      </div>
 
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] font-mono text-[#6B7280] uppercase tracking-wider block">
-                        OCR Prescription Text (Optional)
+                      <label className="flex items-center justify-between p-3 bg-[#FAF9F6] rounded-xl border border-[#E5E7EB] cursor-pointer">
+                        <span className="text-xs font-medium text-[#111827]">Zero-Knowledge Privacy Mask</span>
+                        <input
+                          type="checkbox"
+                          checked={isZkAnonymous}
+                          onChange={(e) => setIsZkAnonymous(e.target.checked)}
+                          className="w-4 h-4 accent-[#0F766E] rounded cursor-pointer"
+                        />
                       </label>
-                      <textarea
-                        rows={2}
-                        value={auditText}
-                        onChange={(e) => setAuditText(e.target.value)}
-                        placeholder="Leave empty to auto-extract clinical records..."
-                        className="w-full bg-white text-[#111827] border border-[#E5E7EB] p-2.5 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 focus:border-[#0F766E]"
-                      />
-                    </div>
 
-                    <button
-                      type="button"
-                      onClick={() => runRAGAudit(selectedCampaign)}
-                      disabled={isAuditing}
-                      className="w-full bg-[#0F766E] hover:bg-[#115E59] text-white py-3 rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
-                    >
-                      {isAuditing ? (
-                        <>
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                          <span>Auditing Invoice Vectors...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Search className="w-4 h-4" />
-                          <span>Run RAG AI Claims Audit</span>
-                        </>
-                      )}
-                    </button>
+                      <button
+                        type="submit"
+                        className="w-full py-3 bg-[#0F766E] hover:bg-[#115E59] text-white rounded-xl text-xs font-semibold shadow-sm transition-colors cursor-pointer flex items-center justify-center gap-2"
+                      >
+                        <Sparkles className="w-4 h-4" />
+                        <span>Run AI Triage Assessment</span>
+                      </button>
+                    </form>
                   </div>
-                )}
-              </div>
 
-              <MilestoneReleaseOnChain
-                campaignId={Math.max(1, campaigns.findIndex((c) => c.id === selectedCampaign.id) + 1)}
-                patientName={selectedCampaign.patientName}
-                isHospitalVerified={selectedCampaign.isHospitalVerified}
-                onVerifiedOnChain={async (txHash) => {
-                  if (selectedCampaign.id) {
-                    const campaignRef = doc(db, "campaigns", selectedCampaign.id);
-                    await updateDoc(campaignRef, { isHospitalVerified: true });
-                    setSelectedCampaign({ ...selectedCampaign, isHospitalVerified: true });
-                    await addDoc(collection(db, "logs"), {
-                      type: "verification",
-                      message: `ON-CHAIN HOSPITAL VERIFICATION: Hospital authority verified ${selectedCampaign.patientName}'s campaign on-chain. Tx: ${txHash.slice(0, 10)}...`,
-                      timestamp: new Date().toISOString(),
-                    });
-                    showToast("Hospital verified on-chain. Milestone tranches unlocked.", "success");
-                  }
-                }}
-                onTrancheReleased={async (step, txHash) => {
-                  await addDoc(collection(db, "logs"), {
-                    type: "verification",
-                    message: `ON-CHAIN MILESTONE RELEASE: Milestone tranche ${step + 1} released on smart contract for ${selectedCampaign.patientName}. Tx: ${txHash.slice(0, 10)}...`,
-                    timestamp: new Date().toISOString(),
-                  });
-                  showToast(`Milestone Tranche ${step + 1} released on-chain.`, "success");
-                }}
-              />
+                  <div className="lg:col-span-2">
+                    {triageResult ? (
+                      <div className="surface-card p-6 rounded-2xl space-y-6">
+                        <div className="flex justify-between items-start border-b border-[#E5E7EB] pb-4">
+                          <div>
+                            <span className="px-2.5 py-1 bg-[#F0FDFA] border border-[#CCFBF1] text-[#0F766E] text-[11px] font-mono font-semibold rounded-md">
+                              {triageResult.icdCode}
+                            </span>
+                            <h3 className="text-lg font-bold text-[#111827] mt-2">
+                              {isZkAnonymous
+                                ? `ZK-Verified Patient (#${(((triageResult.patientName || "Anon")
+                                  .split("")
+                                  .reduce((acc: number, c: string) => acc + c.charCodeAt(0), 0) *
+                                  19) %
+                                  9000) +
+                                1000
+                                })`
+                                : triageResult.patientName}
+                            </h3>
+                            <p className="text-xs text-[#6B7280]">
+                              {triageResult.disease} &middot; {triageResult.hospitalName}
+                            </p>
+                          </div>
 
-              <div className="flex items-center gap-3 pt-2">
+                          <span
+                            className={`px-3 py-1 rounded-full text-xs font-semibold ${triageResult.urgencyLevel === "Critical"
+                              ? "bg-rose-50 text-rose-700 border border-rose-200"
+                              : "bg-amber-50 text-amber-700 border border-amber-200"
+                              }`}
+                          >
+                            {triageResult.urgencyLevel} Urgency
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                          <div className="p-4 bg-[#FAF9F6] rounded-xl border border-[#E5E7EB] space-y-1">
+                            <span className="text-[10px] font-mono text-[#6B7280] uppercase">Estimated Expense</span>
+                            <p className="text-sm font-bold text-[#0F766E] tabular-nums">
+                              {triageResult.estimatedCostRange}
+                            </p>
+                          </div>
+
+                          <div className="p-4 bg-[#FAF9F6] rounded-xl border border-[#E5E7EB] space-y-1">
+                            <span className="text-[10px] font-mono text-[#6B7280] uppercase">Projected ICU Stay</span>
+                            <p className="text-sm font-bold text-[#111827] tabular-nums">
+                              {triageResult.icuDays} Days ICU Ward
+                            </p>
+                          </div>
+
+                          <div className="p-4 bg-[#FAF9F6] rounded-xl border border-[#E5E7EB] space-y-1">
+                            <span className="text-[10px] font-mono text-[#6B7280] uppercase">Matched CSR Pool</span>
+                            <p className="text-xs font-semibold text-[#059669]">{triageResult.recommendedCSR}</p>
+                          </div>
+                        </div>
+
+                        <div className="p-4 bg-[#F0FDFA] rounded-xl border border-[#CCFBF1] space-y-1.5">
+                          <h4 className="text-xs font-semibold text-[#0F766E] uppercase font-mono">
+                            Clinical Verification Recommendation
+                          </h4>
+                          <p className="text-xs text-[#111827] leading-relaxed">
+                            Recommended crowdfunding target: ₹{triageResult.suggestedTarget.toLocaleString()}. Funds settle via 3-tranche escrow (30% admission deposit, 40% surgical execution, 30% discharge clearance).
+                          </p>
+                        </div>
+
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPatientName(
+                                isZkAnonymous
+                                  ? `ZK-Verified Patient (#${Math.floor(1000 + Math.random() * 9000)})`
+                                  : triageResult.patientName
+                              );
+                              setTitle(`Urgent Medical Treatment & Surgery for ${triageResult.disease}`);
+                              setDisease(triageResult.disease);
+                              setHospitalName(triageResult.hospitalName);
+                              setTargetAmount(triageResult.suggestedTarget);
+                              setActiveTab("patient");
+                            }}
+                            className="px-5 py-2.5 bg-[#0F766E] hover:bg-[#115E59] text-white font-semibold text-xs rounded-xl shadow-sm transition-colors cursor-pointer inline-flex items-center gap-2"
+                          >
+                            <Plus className="w-4 h-4" />
+                            <span>Convert to Crowdfunding Appeal</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="surface-card p-12 rounded-2xl text-center space-y-3 h-full flex flex-col items-center justify-center">
+                        <Sparkles className="w-9 h-9 text-[#0F766E]" />
+                        <h3 className="text-sm font-bold text-[#111827]">Run AI Triage Assessment</h3>
+                        <p className="text-xs text-[#6B7280] max-w-md">
+                          Select diagnostic condition and severity score on the left to compute ICD-10 medical coding, ICU duration, and cost estimates.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </motion.section>
+            )}
+          </AnimatePresence>
+        </main>
+
+        {/* MODAL: CAMPAIGN DETAILS & AUDITS */}
+        <AnimatePresence>
+          {selectedCampaign && !isPaymentModalOpen && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="fixed inset-0 z-50 overflow-y-auto bg-[#111827]/60 backdrop-blur-xs flex items-center justify-center p-4"
+            >
+              <motion.div
+                initial={{ opacity: 0, scale: 0.97, y: 8 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.97, y: 8 }}
+                className="bg-white rounded-2xl border border-[#E5E7EB] max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-6 shadow-2xl relative"
+              >
                 <button
                   type="button"
                   onClick={() => setSelectedCampaign(null)}
-                  className="flex-1 bg-[#F3F1EC] hover:bg-[#E5E7EB] text-[#111827] py-3 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+                  className="absolute right-5 top-5 p-2 text-[#6B7280] hover:text-[#111827] rounded-xl hover:bg-[#F3F1EC] transition-colors cursor-pointer"
                 >
-                  Close
+                  <X className="w-5 h-5" />
                 </button>
-                <button
-                  type="button"
-                  onClick={() => openDonationModal(selectedCampaign)}
-                  className="flex-1 bg-[#0F766E] hover:bg-[#115E59] text-white py-3 rounded-xl text-xs font-semibold shadow-sm transition-colors cursor-pointer"
-                >
-                  Proceed to Donate
-                </button>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
 
-      {/* MODAL: PAYMENT & RECEIPT */}
-      <AnimatePresence>
-        {isPaymentModalOpen && selectedCampaign && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 overflow-y-auto bg-[#111827]/60 backdrop-blur-xs flex items-center justify-center p-4"
-          >
-            <style
-              dangerouslySetInnerHTML={{
-                __html: `
+                <div>
+                  <div className="flex flex-wrap items-center gap-2 mb-2">
+                    <span className="text-[11px] font-semibold bg-[#F0FDFA] text-[#0F766E] px-2.5 py-0.5 rounded-full border border-[#CCFBF1] inline-flex items-center gap-1">
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      {calculateTrustScore(selectedCampaign)}% Trust
+                    </span>
+                    <span
+                      className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${getUrgencyCategory(calculateUrgencyScore(selectedCampaign)).bgColor
+                        } ${getUrgencyCategory(calculateUrgencyScore(selectedCampaign)).color}`}
+                    >
+                      {getUrgencyCategory(calculateUrgencyScore(selectedCampaign)).label} Priority
+                    </span>
+                  </div>
+                  <h3 className="text-lg font-bold text-[#111827] leading-snug pr-8">{selectedCampaign.title}</h3>
+                  <span className="text-xs text-[#6B7280] flex items-center gap-1.5 mt-1">
+                    <Building2 className="w-3.5 h-3.5" />
+                    {selectedCampaign.hospitalName}
+                  </span>
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="text-xs font-semibold text-[#111827] block">Case Appeal Summary</span>
+                  <p className="text-xs text-[#4B5563] leading-relaxed bg-[#FAF9F6] p-4 rounded-xl border border-[#E5E7EB]">
+                    &ldquo;{selectedCampaign.story}&rdquo;
+                  </p>
+                </div>
+
+                {/* Trust Verification Matrix */}
+                <div className="bg-[#0B1120] text-white p-5 rounded-2xl space-y-4 font-mono">
+                  <div className="flex items-center gap-2 border-b border-slate-800 pb-2.5">
+                    <Sparkles className="w-4 h-4 text-teal-400" />
+                    <h4 className="text-xs font-semibold uppercase tracking-wider text-teal-300">
+                      Hospital Partner Verification Matrix
+                    </h4>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-[11px]">
+                    <div className="space-y-1.5">
+                      <div className="flex justify-between">
+                        <span className="text-slate-400">Document Auditing</span>
+                        <span className={selectedCampaign.hasDocument ? "text-emerald-400 font-semibold" : "text-slate-500"}>
+                          {selectedCampaign.hasDocument ? "OCR ATTACHED (+15%)" : "MISSING"}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-400">Hospital Check</span>
+                        <span className={selectedCampaign.isHospitalVerified ? "text-emerald-400 font-semibold" : "text-slate-500"}>
+                          {selectedCampaign.isHospitalVerified ? "DOCTOR SIGNED (+20%)" : "PENDING"}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-400">AI Case Synthesis</span>
+                        <span className={selectedCampaign.hasAIStory ? "text-emerald-400 font-semibold" : "text-slate-500"}>
+                          {selectedCampaign.hasAIStory ? "ACTIVE (+15%)" : "INACTIVE"}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="border-t md:border-t-0 md:border-l border-slate-800 pt-2 md:pt-0 md:pl-4 space-y-1">
+                      <span className="text-slate-400 uppercase block text-[10px]">Treatment Status</span>
+                      <div className="flex items-center gap-2 mt-1">
+                        <span className="w-2 h-2 rounded-full bg-teal-400" />
+                        <span className="font-semibold text-white text-xs">
+                          {selectedCampaign.surgeryStatus || "Scheduled"}
+                        </span>
+                      </div>
+                      <span className="text-slate-400 block text-[10px] mt-1">
+                        Splits: Surgery {(selectedCampaign.expenseBreakdown || expenseBreakdown).surgery}%, Medicine {(selectedCampaign.expenseBreakdown || expenseBreakdown).medicines}%, ICU {(selectedCampaign.expenseBreakdown || expenseBreakdown).icu}%
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* RAG AI Medical Auditor */}
+                <div className="bg-[#FAF9F6] border border-[#E5E7EB] p-5 rounded-2xl text-[#111827] space-y-4">
+                  <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-2.5">
+                    <div className="flex items-center gap-2 text-[#0F766E]">
+                      <ShieldCheck className="w-4 h-4" />
+                      <span className="text-xs font-mono font-semibold uppercase tracking-wider">RAG AI Medical Claims Auditor</span>
+                    </div>
+                    <span className="text-[10px] font-mono text-[#6B7280] bg-white px-2 py-0.5 rounded border border-[#E5E7EB]">
+                      Node V3.0
+                    </span>
+                  </div>
+
+                  {selectedCampaign.aiTrustScore ? (
+                    <div className="space-y-3.5">
+                      <div className="grid grid-cols-2 gap-3.5">
+                        <div className="bg-white border border-[#E5E7EB] p-3 rounded-xl text-center">
+                          <span className="text-[10px] font-mono text-[#6B7280] block uppercase">AI Trust Index</span>
+                          <span className="text-xl font-bold text-[#059669] block mt-1 tabular-nums">
+                            {selectedCampaign.aiTrustScore}%
+                          </span>
+                        </div>
+                        <div className="bg-white border border-[#E5E7EB] p-3 rounded-xl text-center">
+                          <span className="text-[10px] font-mono text-[#6B7280] block uppercase">Fraud Risk Rate</span>
+                          <span
+                            className={`text-xl font-bold block mt-1 tabular-nums ${selectedCampaign.aiFraudProbability && selectedCampaign.aiFraudProbability > 30
+                              ? "text-rose-600"
+                              : "text-[#0F766E]"
+                              }`}
+                          >
+                            {selectedCampaign.aiFraudProbability || 0}%
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="bg-white p-4 rounded-xl border border-[#E5E7EB] text-xs leading-relaxed space-y-1.5">
+                        <div className="text-[#0F766E] font-semibold">Clinical Alignment Audit Report</div>
+                        <p className="text-[#4B5563]">
+                          &ldquo;{selectedCampaign.aiAuditReport || "Approved by AI auditor without clinical anomalies."}&rdquo;
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => runRAGAudit(selectedCampaign)}
+                        disabled={isAuditing}
+                        className="w-full bg-white hover:bg-[#F3F1EC] text-[#0F766E] py-2.5 rounded-xl text-xs font-semibold transition-colors border border-[#E5E7EB] flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${isAuditing ? "animate-spin" : ""}`} />
+                        <span>{isAuditing ? "Re-Auditing..." : "Run RAG Auditor Re-Scan"}</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-3.5">
+                      <p className="text-xs text-[#4B5563] bg-white p-3 rounded-xl border border-[#E5E7EB] leading-relaxed">
+                        Cross-check clinical guidelines, drug standards, and partner hospital fee grids against the patient appeal.
+                      </p>
+
+                      <div className="space-y-1.5">
+                        <label className="text-[10px] font-mono text-[#6B7280] uppercase tracking-wider block">
+                          OCR Prescription Text (Optional)
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={auditText}
+                          onChange={(e) => setAuditText(e.target.value)}
+                          placeholder="Leave empty to auto-extract clinical records..."
+                          className="w-full bg-white text-[#111827] border border-[#E5E7EB] p-2.5 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 focus:border-[#0F766E]"
+                        />
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => runRAGAudit(selectedCampaign)}
+                        disabled={isAuditing}
+                        className="w-full bg-[#0F766E] hover:bg-[#115E59] text-white py-3 rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                      >
+                        {isAuditing ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            <span>Auditing Invoice Vectors...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Search className="w-4 h-4" />
+                            <span>Run RAG AI Claims Audit</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <MilestoneReleaseOnChain
+                  campaignId={Math.max(1, campaigns.findIndex((c) => c.id === selectedCampaign.id) + 1)}
+                  patientName={selectedCampaign.patientName}
+                  isHospitalVerified={selectedCampaign.isHospitalVerified}
+                  onVerifiedOnChain={async (txHash) => {
+                    if (selectedCampaign.id) {
+                      const campaignRef = doc(db, "campaigns", selectedCampaign.id);
+                      await updateDoc(campaignRef, { isHospitalVerified: true });
+                      setSelectedCampaign({ ...selectedCampaign, isHospitalVerified: true });
+                      await addDoc(collection(db, "logs"), {
+                        type: "verification",
+                        message: `ON-CHAIN HOSPITAL VERIFICATION: Hospital authority verified ${selectedCampaign.patientName}'s campaign on-chain. Tx: ${txHash.slice(0, 10)}...`,
+                        timestamp: new Date().toISOString(),
+                      });
+                      showToast("Hospital verified on-chain. Milestone tranches unlocked.", "success");
+                    }
+                  }}
+                  onTrancheReleased={async (step, txHash) => {
+                    await addDoc(collection(db, "logs"), {
+                      type: "verification",
+                      message: `ON-CHAIN MILESTONE RELEASE: Milestone tranche ${step + 1} released on smart contract for ${selectedCampaign.patientName}. Tx: ${txHash.slice(0, 10)}...`,
+                      timestamp: new Date().toISOString(),
+                    });
+                    showToast(`Milestone Tranche ${step + 1} released on-chain.`, "success");
+                  }}
+                />
+
+                <div className="flex items-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCampaign(null)}
+                    className="flex-1 bg-[#F3F1EC] hover:bg-[#E5E7EB] text-[#111827] py-3 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openDonationModal(selectedCampaign)}
+                    className="flex-1 bg-[#0F766E] hover:bg-[#115E59] text-white py-3 rounded-xl text-xs font-semibold shadow-sm transition-colors cursor-pointer"
+                  >
+                    Proceed to Donate
+                  </button>
+                </div>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* MODAL: PAYMENT & RECEIPT */}
+        <AnimatePresence>
+          {isPaymentModalOpen && selectedCampaign && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="fixed inset-0 z-50 overflow-y-auto bg-[#111827]/60 backdrop-blur-xs flex items-center justify-center p-4"
+            >
+              <style
+                dangerouslySetInnerHTML={{
+                  __html: `
                   @media print {
                     body * { visibility: hidden !important; }
                     .print-receipt-only, .print-receipt-only * { visibility: visible !important; }
@@ -3189,375 +3357,518 @@ export default function DashboardPage() {
                     }
                   }
                 `,
-              }}
-            />
+                }}
+              />
 
-            <motion.div
-              initial={{ opacity: 0, scale: 0.97, y: 8 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.97, y: 8 }}
-              className="bg-white rounded-2xl border border-[#E5E7EB] max-w-lg w-full p-6 space-y-6 shadow-2xl relative"
-            >
-              {!isSuccessAnimation && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsPaymentModalOpen(false);
-                    setSelectedCampaign(null);
-                    setIsReceiptView(false);
-                  }}
-                  className="absolute right-5 top-5 p-2 text-[#6B7280] hover:text-[#111827] rounded-xl hover:bg-[#F3F1EC] transition-colors cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              )}
+              <motion.div
+                initial={{ opacity: 0, scale: 0.97, y: 8 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.97, y: 8 }}
+                className="bg-white rounded-2xl border border-[#E5E7EB] max-w-lg w-full p-6 space-y-6 shadow-2xl relative"
+              >
+                {!isSuccessAnimation && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsPaymentModalOpen(false);
+                      setSelectedCampaign(null);
+                      setIsReceiptView(false);
+                    }}
+                    className="absolute right-5 top-5 p-2 text-[#6B7280] hover:text-[#111827] rounded-xl hover:bg-[#F3F1EC] transition-colors cursor-pointer"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                )}
 
-              {isSuccessAnimation ? (
-                <div className="py-10 text-center space-y-4 flex flex-col items-center">
-                  <Loader2 className="w-10 h-10 text-[#0F766E] animate-spin" />
-                  <div className="space-y-1">
-                    <h3 className="text-sm font-bold text-[#0F172A]">Verifying Escrow Settlement</h3>
-                    <p className="text-xs text-[#64748B]">Recording transaction &amp; sending 80G receipt...</p>
-                  </div>
-                </div>
-              ) : isReceiptView ? (
-                <div className="space-y-5">
-                  {thankYouBanner && (
-                    <div className="bg-[#ECFDF5] border border-[#A7F3D0] rounded-xl p-4 text-xs text-[#065F46] space-y-1">
-                      <div className="font-semibold flex items-center gap-1.5">
-                        <CheckCircle2 className="w-4 h-4 text-[#059669]" />
-                        <span>Thank You for Your Contribution!</span>
+                {isSuccessAnimation ? (
+                  <div className="py-8 text-center space-y-6 flex flex-col items-center">
+                    <Loader2 className="w-10 h-10 text-[#0F766E] animate-spin" />
+                    <div className="w-full space-y-3">
+                      <h3 className="text-sm font-bold text-[#111827] uppercase tracking-wider font-mono">
+                        Escrow Settlement Gateway
+                      </h3>
+                      <div className="bg-[#0B1120] text-emerald-400 p-4 rounded-xl text-[11px] font-mono text-left space-y-2 max-w-sm mx-auto">
+                        <div className={gatewayStep >= 0 ? "opacity-100" : "opacity-30"}>
+                          [CONN] Establishing secure vault link...
+                        </div>
+                        <div className={gatewayStep >= 1 ? "opacity-100" : "opacity-30"}>
+                          [AUTH] Tokenizing payment credentials...
+                        </div>
+                        <div className={gatewayStep >= 2 ? "opacity-100" : "opacity-30"}>
+                          [LOCK] Anchoring milestone escrow...
+                        </div>
+                        <div className={gatewayStep >= 3 ? "opacity-100" : "opacity-30"}>
+                          [SYNC] Broadcasting ledger receipt...
+                        </div>
                       </div>
-                      <p className="leading-relaxed">{thankYouBanner}</p>
-                      {donorEmail && (
-                        <p className="text-[11px] font-mono text-[#047857]">
-                          Receipt notification sent to {donorEmail}
-                        </p>
-                      )}
                     </div>
-                  )}
-                  <div className="print-receipt-only border border-dashed border-[#D1D5DB] rounded-2xl p-6 bg-[#FAF9F6] space-y-5 text-[#111827]">
-                    <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-4">
-                      <div>
-                        <h4 className="text-sm font-bold text-[#111827]">MediTrust Escrow Receipt</h4>
-                        <span className="text-[10px] font-mono text-[#6B7280] uppercase">
-                          On-Chain Healthcare Registry
+                  </div>
+                ) : isReceiptView ? (
+                  <div className="space-y-5">
+                    {thankYouBanner && (
+                      <div className="bg-[#ECFDF5] border border-[#A7F3D0] rounded-xl p-4 text-xs text-[#065F46] space-y-1">
+                        <div className="font-semibold flex items-center gap-1.5">
+                          <CheckCircle2 className="w-4 h-4 text-[#059669]" />
+                          <span>Thank You for Your Contribution!</span>
+                        </div>
+                        <p className="leading-relaxed">{thankYouBanner}</p>
+                        {donorEmail && (
+                          <p className="text-[11px] font-mono text-[#047857]">
+                            Receipt notification sent to {donorEmail}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                    <div className="print-receipt-only border border-dashed border-[#D1D5DB] rounded-2xl p-6 bg-[#FAF9F6] space-y-5 text-[#111827]">
+                      <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-4">
+                        <div>
+                          <h4 className="text-sm font-bold text-[#111827]">MediTrust Escrow Receipt</h4>
+                          <span className="text-[10px] font-mono text-[#6B7280] uppercase">
+                            On-Chain Healthcare Registry
+                          </span>
+                        </div>
+                        <span className="border border-[#A7F3D0] bg-[#ECFDF5] text-[#065F46] px-2.5 py-1 rounded-md text-[10px] font-semibold">
+                          Escrow Signed
                         </span>
                       </div>
-                      <span className="border border-[#A7F3D0] bg-[#ECFDF5] text-[#065F46] px-2.5 py-1 rounded-md text-[10px] font-semibold">
-                        Escrow Signed
+
+                      <div className="space-y-3 text-xs">
+                        <div className="flex justify-between border-b border-[#E5E7EB] pb-1.5 items-center">
+                          <span className="text-[#6B7280]">Transaction Hash</span>
+                          <a
+                            href={getEtherscanTxUrl(latestTxHash)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-mono font-semibold text-[11px] text-[#0F766E] hover:underline inline-flex items-center gap-1"
+                          >
+                            <span>{latestTxHash.slice(0, 18)}...</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        </div>
+                        <div className="flex justify-between border-b border-[#E5E7EB] pb-1.5">
+                          <span className="text-[#6B7280]">Timestamp</span>
+                          <span className="font-medium">{new Date().toLocaleString()}</span>
+                        </div>
+                        <div className="flex justify-between border-b border-[#E5E7EB] pb-1.5">
+                          <span className="text-[#6B7280]">Supporter</span>
+                          <span className="font-semibold">{donorName || "Web3 Donor"}</span>
+                        </div>
+                        <div className="flex justify-between border-b border-[#E5E7EB] pb-1.5">
+                          <span className="text-[#6B7280]">Beneficiary</span>
+                          <span className="font-semibold">
+                            {selectedCampaign.patientName} ({selectedCampaign.disease})
+                          </span>
+                        </div>
+                        <div className="flex justify-between border-b border-[#E5E7EB] pb-1.5">
+                          <span className="text-[#6B7280]">Hospital</span>
+                          <span className="font-medium">{selectedCampaign.hospitalName}</span>
+                        </div>
+                        <div className="flex justify-between border-b border-[#E5E7EB] pb-1.5 tabular-nums">
+                          <span className="text-[#6B7280]">Amount</span>
+                          <span className="text-sm font-bold text-[#0F766E]">₹{donationAmount.toLocaleString()}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-[#6B7280]">Channel</span>
+                          <span className="font-mono font-semibold uppercase">{paymentMethod}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex gap-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsPaymentModalOpen(false);
+                          setSelectedCampaign(null);
+                          setIsReceiptView(false);
+                        }}
+                        className="flex-1 bg-[#F3F1EC] hover:bg-[#E5E7EB] text-[#111827] py-3 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+                      >
+                        Close
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => window.print()}
+                        className="flex-1 bg-[#0F766E] hover:bg-[#115E59] text-white py-3 rounded-xl text-xs font-semibold transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <Printer className="w-4 h-4" />
+                        <span>Print Receipt</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <form onSubmit={processMockDonation} className="space-y-4">
+                    <div>
+                      <h3 className="text-base font-bold text-[#111827]">Secure Medical Contribution</h3>
+                      <p className="text-xs text-[#6B7280] mt-0.5">
+                        100% of funds settle directly to hospital-verified escrow milestones.
+                      </p>
+                    </div>
+
+                    <div className="bg-[#FAF9F6] border border-[#E5E7EB] p-3.5 rounded-xl text-xs flex justify-between items-center">
+                      <div>
+                        <span className="text-[#6B7280] block font-mono uppercase text-[10px]">Recipient</span>
+                        <span className="font-semibold text-[#111827] block mt-0.5">{selectedCampaign.patientName}</span>
+                      </div>
+                      <span className="text-xs font-bold text-[#0F766E] bg-white border border-[#E5E7EB] px-3 py-1 rounded-full tabular-nums">
+                        ₹{donationAmount.toLocaleString()}
                       </span>
                     </div>
 
-                    <div className="space-y-3 text-xs">
-                      <div className="flex justify-between border-b border-[#E5E7EB] pb-1.5 items-center">
-                        <span className="text-[#6B7280]">Transaction Hash</span>
-                        <a
-                          href={getEtherscanTxUrl(latestTxHash)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="font-mono font-semibold text-[11px] text-[#0F766E] hover:underline inline-flex items-center gap-1"
-                        >
-                          <span>{latestTxHash.slice(0, 18)}...</span>
-                          <ExternalLink className="w-3 h-3" />
-                        </a>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                      <div>
+                        <label className="text-[11px] font-semibold text-[#4B5563] block mb-1">Your Full Name</label>
+                        <input
+                          type="text"
+                          placeholder="e.g. Rajesh Kumar"
+                          value={donorName}
+                          onChange={(e) => setDonorName(e.target.value)}
+                          required
+                          className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] text-xs focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                        />
                       </div>
-                      <div className="flex justify-between border-b border-[#E5E7EB] pb-1.5">
-                        <span className="text-[#6B7280]">Timestamp</span>
-                        <span className="font-medium">{new Date().toLocaleString()}</span>
-                      </div>
-                      <div className="flex justify-between border-b border-[#E5E7EB] pb-1.5">
-                        <span className="text-[#6B7280]">Supporter</span>
-                        <span className="font-semibold">{donorName || "Web3 Donor"}</span>
-                      </div>
-                      <div className="flex justify-between border-b border-[#E5E7EB] pb-1.5">
-                        <span className="text-[#6B7280]">Beneficiary</span>
-                        <span className="font-semibold">
-                          {selectedCampaign.patientName} ({selectedCampaign.disease})
-                        </span>
-                      </div>
-                      <div className="flex justify-between border-b border-[#E5E7EB] pb-1.5">
-                        <span className="text-[#6B7280]">Hospital</span>
-                        <span className="font-medium">{selectedCampaign.hospitalName}</span>
-                      </div>
-                      <div className="flex justify-between border-b border-[#E5E7EB] pb-1.5 tabular-nums">
-                        <span className="text-[#6B7280]">Amount</span>
-                        <span className="text-sm font-bold text-[#0F766E]">₹{donationAmount.toLocaleString()}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-[#6B7280]">Channel</span>
-                        <span className="font-mono font-semibold uppercase">{paymentMethod}</span>
+                      <div>
+                        <label className="text-[11px] font-semibold text-[#4B5563] block mb-1">Amount (INR)</label>
+                        <input
+                          type="number"
+                          value={donationAmount || ""}
+                          onChange={(e) => setDonationAmount(Number(e.target.value))}
+                          required
+                          className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] text-xs focus:outline-none focus:ring-2 focus:ring-[#0F766E] font-semibold tabular-nums"
+                        />
                       </div>
                     </div>
-                  </div>
 
-                  <div className="flex gap-3">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsPaymentModalOpen(false);
-                        setSelectedCampaign(null);
-                        setIsReceiptView(false);
-                      }}
-                      className="flex-1 bg-[#F3F1EC] hover:bg-[#E5E7EB] text-[#111827] py-3 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
-                    >
-                      Close
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => window.print()}
-                      className="flex-1 bg-[#0F766E] hover:bg-[#115E59] text-white py-3 rounded-xl text-xs font-semibold transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
-                    >
-                      <Printer className="w-4 h-4" />
-                      <span>Print Receipt</span>
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <form onSubmit={(e) => { e.preventDefault(); if (paymentMethod === "razorpay") processRazorpayDonation(); }} className="space-y-4">
-                  <div>
-                    <h3 className="text-base font-bold text-[#111827]">Secure Medical Contribution</h3>
-                    <p className="text-xs text-[#6B7280] mt-0.5">
-                      100% of funds settle directly to hospital-verified escrow milestones.
-                    </p>
-                  </div>
-
-                  <div className="bg-[#FAF9F6] border border-[#E5E7EB] p-3.5 rounded-xl text-xs flex justify-between items-center">
                     <div>
-                      <span className="text-[#6B7280] block font-mono uppercase text-[10px]">Recipient</span>
-                      <span className="font-semibold text-[#111827] block mt-0.5">{selectedCampaign.patientName}</span>
-                    </div>
-                    <span className="text-xs font-bold text-[#0F766E] bg-white border border-[#E5E7EB] px-3 py-1 rounded-full tabular-nums">
-                      ₹{donationAmount.toLocaleString()}
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                    <div>
-                      <label className="text-[11px] font-semibold text-[#4B5563] block mb-1">Your Full Name</label>
+                      <label className="text-[11px] font-semibold text-[#4B5563] block mb-1">
+                        Email Address (For Automated Thank-You &amp; 80G Receipt)
+                      </label>
                       <input
-                        type="text"
-                        placeholder="e.g. Rajesh Kumar"
-                        value={donorName}
-                        onChange={(e) => setDonorName(e.target.value)}
+                        type="email"
+                        placeholder="donor@example.com"
+                        value={donorEmail}
+                        onChange={(e) => setDonorEmail(e.target.value)}
                         required
                         className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] text-xs focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
                       />
                     </div>
-                    <div>
-                      <label className="text-[11px] font-semibold text-[#4B5563] block mb-1">Amount (INR)</label>
-                      <input
-                        type="number"
-                        value={donationAmount || ""}
-                        onChange={(e) => setDonationAmount(Number(e.target.value))}
-                        required
-                        className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] text-xs focus:outline-none focus:ring-2 focus:ring-[#0F766E] font-semibold tabular-nums"
-                      />
-                    </div>
-                  </div>
 
-                  <div>
-                    <label className="text-[11px] font-semibold text-[#4B5563] block mb-1">
-                      Email Address (For Automated Thank-You &amp; 80G Receipt)
-                    </label>
-                    <input
-                      type="email"
-                      placeholder="donor@example.com"
-                      value={donorEmail}
-                      onChange={(e) => setDonorEmail(e.target.value)}
-                      required
-                      className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] text-xs focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-2">
-                    {[2000, 5000, 10000].map((amt) => (
-                      <button
-                        key={amt}
-                        type="button"
-                        onClick={() => setDonationAmount(amt)}
-                        className={`py-2 rounded-lg text-xs font-semibold transition-colors border cursor-pointer tabular-nums ${donationAmount === amt
+                    <div className="grid grid-cols-3 gap-2">
+                      {[2000, 5000, 10000].map((amt) => (
+                        <button
+                          key={amt}
+                          type="button"
+                          onClick={() => setDonationAmount(amt)}
+                          className={`py-2 rounded-lg text-xs font-semibold transition-colors border cursor-pointer tabular-nums ${donationAmount === amt
                             ? "bg-[#0F766E] border-[#0F766E] text-white"
                             : "bg-[#FAF9F6] border-[#E5E7EB] text-[#111827] hover:bg-[#F3F1EC]"
-                          }`}
-                      >
-                        ₹{amt.toLocaleString()}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="border-t border-[#E5E7EB] pt-3">
-                    <span className="text-[11px] font-mono font-semibold text-[#6B7280] block mb-2 uppercase">
-                      Settlement Channel
-                    </span>
-                    <div className="grid grid-cols-2 gap-1.5 bg-[#F1F5F9] p-1 rounded-xl">
-                      {[
-                        { id: "razorpay", label: "Razorpay (UPI / Card)", icon: ShieldCheck },
-                        { id: "blockchain", label: "Web3 (ETH)", icon: Link2 },
-                      ].map((ch) => {
-                        const Icon = ch.icon;
-                        const active = paymentMethod === ch.id;
-                        return (
-                          <button
-                            key={ch.id}
-                            type="button"
-                            onClick={() => setPaymentMethod(ch.id as "razorpay" | "blockchain")}
-                            className={`py-2 rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${active ? "bg-white text-[#0F766E] shadow-2xs" : "text-[#64748B] hover:text-[#0F172A]"
-                              }`}
-                          >
-                            <Icon className="w-3.5 h-3.5" />
-                            <span>{ch.label}</span>
-                          </button>
-                        );
-                      })}
+                            }`}
+                        >
+                          ₹{amt.toLocaleString()}
+                        </button>
+                      ))}
                     </div>
-                  </div>
 
-                  {paymentMethod === "razorpay" ? (
-                    <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl p-4 space-y-3">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-semibold text-[#0F172A]">Razorpay Verified Checkout</span>
-                        <span className="font-mono text-[11px] text-[#0F766E]">UPI · Cards · NetBanking</span>
+                    <div className="border-t border-[#E5E7EB] pt-3">
+                      <span className="text-[11px] font-mono font-semibold text-[#6B7280] block mb-2 uppercase">
+                        Settlement Channel
+                      </span>
+                      <div className="grid grid-cols-4 gap-1.5 bg-[#F1F5F9] p-1 rounded-xl">
+                        {[
+                          { id: "razorpay", label: "Razorpay", icon: ShieldCheck },
+                          { id: "upi", label: "UPI", icon: QrCode },
+                          { id: "card", label: "Card", icon: CreditCard },
+                          { id: "blockchain", label: "Web3", icon: Link2 },
+                        ].map((ch) => {
+                          const Icon = ch.icon;
+                          const active = paymentMethod === ch.id;
+                          return (
+                            <button
+                              key={ch.id}
+                              type="button"
+                              onClick={() => setPaymentMethod(ch.id as "razorpay" | "upi" | "card" | "blockchain")}
+                              className={`py-2 rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-1 cursor-pointer ${active ? "bg-white text-[#0F766E] shadow-2xs" : "text-[#64748B] hover:text-[#0F172A]"
+                                }`}
+                            >
+                              <Icon className="w-3.5 h-3.5" />
+                              <span>{ch.label}</span>
+                            </button>
+                          );
+                        })}
                       </div>
-                      <p className="text-[11px] text-[#64748B] leading-relaxed">
-                        Opens the official Razorpay payment modal, verifies the HMAC signature on the server, and emails your 80G receipt automatically.
-                      </p>
+                    </div>
+
+                    {paymentMethod === "razorpay" ? (
+                      <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl p-4 space-y-3">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-semibold text-[#0F172A]">Razorpay Verified Checkout</span>
+                          <span className="font-mono text-[11px] text-[#0F766E]">UPI · Cards · NetBanking</span>
+                        </div>
+                        <p className="text-[11px] text-[#64748B] leading-relaxed">
+                          Opens the official Razorpay payment modal, verifies the HMAC signature on the server, and emails your 80G receipt automatically.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={processRazorpayDonation}
+                          disabled={isRazorpayLoading}
+                          className="w-full bg-[#0F766E] hover:bg-[#115E59] disabled:opacity-50 text-white py-3 rounded-xl text-xs font-semibold shadow-sm transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
+                        >
+                          <Lock className="w-3.5 h-3.5" />
+                          <span>{isRazorpayLoading ? "Initializing Razorpay..." : `Pay ₹${donationAmount.toLocaleString()} with Razorpay`}</span>
+                        </button>
+                      </div>
+                    ) : paymentMethod === "blockchain" ? (
+                      <DonateOnChain
+                        campaignId={Math.max(
+                          1,
+                          campaigns.findIndex(
+                            (c) => selectedCampaign && (c.id === selectedCampaign.id || c.title === selectedCampaign.title)
+                          ) + 1
+                        )}
+                        onSuccess={handleOnChainSuccess}
+                        donationAmountInInr={donationAmount}
+                      />
+                    ) : paymentMethod === "upi" ? (
+                      <div className="bg-[#FAF9F6] border border-[#E5E7EB] rounded-2xl p-4 space-y-3.5">
+                        <div className="flex items-center gap-4">
+                          {(() => {
+                            const upiAddress = MERCHANT_UPI_ID;
+                            const upiLink = `upi://pay?pa=${upiAddress}&pn=MediTrust%20Escrow&am=${donationAmount || 5000
+                              }&cu=INR&tn=MediTrust%20Escrow%20Deposit`;
+                            const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent(
+                              upiLink
+                            )}&color=0F766E`;
+                            return (
+                              <div className="w-16 h-16 bg-white border border-[#E5E7EB] rounded-xl p-1 shrink-0 flex items-center justify-center">
+                                <Image
+                                  src={qrCodeUrl}
+                                  alt="UPI QR Code"
+                                  width={64}
+                                  height={64}
+                                  unoptimized
+                                  className="w-full h-full object-contain rounded"
+                                />
+                              </div>
+                            );
+                          })()}
+                          <div className="text-xs">
+                            <span className="font-semibold text-[#111827] block">Scan UPI QR Code</span>
+                            <p className="text-[11px] text-[#6B7280] mt-0.5">
+                              Scan with GPay, PhonePe, or Paytm to settle ₹{donationAmount.toLocaleString()}.
+                            </p>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="text-[11px] font-semibold text-[#4B5563] block mb-1">UPI ID</label>
+                          <input
+                            type="text"
+                            placeholder="e.g. name@okhdfcbank"
+                            value={upiId}
+                            onChange={(e) => setUpiId(e.target.value)}
+                            className="w-full px-3 py-2 bg-white rounded-xl border border-[#E5E7EB] text-xs focus:outline-none focus:ring-2 focus:ring-[#0F766E] font-mono"
+                          />
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="bg-[#FAF9F6] border border-[#E5E7EB] rounded-2xl p-4 space-y-3.5">
+                        {(() => {
+                          let brandName = "SECURE CARD";
+                          if (cardNumber.startsWith("4")) brandName = "VISA";
+                          else if (cardNumber.startsWith("5")) brandName = "MASTERCARD";
+                          else if (cardNumber.startsWith("3")) brandName = "AMEX";
+                          else if (cardNumber.startsWith("6")) brandName = "RUPAY";
+
+                          return (
+                            <div className="w-full h-28 bg-[#0B1120] rounded-xl p-4 text-white flex flex-col justify-between font-mono select-none border border-slate-800">
+                              <div className="flex justify-between items-start">
+                                <span className="text-[10px] text-teal-400 uppercase tracking-wider">MediTrust Card</span>
+                                <span className="text-xs font-bold">{brandName}</span>
+                              </div>
+                              <div className="text-sm tracking-widest text-center">
+                                {cardNumber ? cardNumber.replace(/(\d{4})/g, "$1 ").trim() : "•••• •••• •••• ••••"}
+                              </div>
+                              <div className="flex justify-between text-[10px] text-slate-400">
+                                <span>{cardHolder ? cardHolder.toUpperCase() : "CARDHOLDER"}</span>
+                                <span>{cardExpiry || "MM/YY"}</span>
+                              </div>
+                            </div>
+                          );
+                        })()}
+
+                        <div className="space-y-2.5 text-xs">
+                          <div>
+                            <label className="text-[11px] font-semibold text-[#4B5563] block mb-1">Card Holder</label>
+                            <input
+                              type="text"
+                              placeholder="Name on card"
+                              value={cardHolder}
+                              onChange={(e) => setCardHolder(e.target.value)}
+                              className="w-full px-3 py-2 bg-white rounded-xl border border-[#E5E7EB] focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[11px] font-semibold text-[#4B5563] block mb-1">Card Number</label>
+                            <input
+                              type="text"
+                              maxLength={16}
+                              placeholder="4000 1234 5678 9010"
+                              value={cardNumber}
+                              onChange={(e) => setCardNumber(e.target.value)}
+                              className="w-full px-3 py-2 bg-white rounded-xl border border-[#E5E7EB] focus:outline-none focus:ring-2 focus:ring-[#0F766E] font-mono"
+                            />
+                          </div>
+                          <div className="grid grid-cols-2 gap-3">
+                            <div>
+                              <label className="text-[11px] font-semibold text-[#4B5563] block mb-1">Expiry</label>
+                              <input
+                                type="text"
+                                placeholder="MM/YY"
+                                maxLength={5}
+                                value={cardExpiry}
+                                onChange={(e) => setCardExpiry(e.target.value)}
+                                className="w-full px-3 py-2 bg-white rounded-xl border border-[#E5E7EB] focus:outline-none focus:ring-2 focus:ring-[#0F766E] font-mono"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-[11px] font-semibold text-[#4B5563] block mb-1">CVV</label>
+                              <input
+                                type="password"
+                                placeholder="•••"
+                                maxLength={3}
+                                value={cardCvv}
+                                onChange={(e) => setCardCvv(e.target.value)}
+                                className="w-full px-3 py-2 bg-white rounded-xl border border-[#E5E7EB] focus:outline-none focus:ring-2 focus:ring-[#0F766E] font-mono"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {paymentMethod !== "blockchain" && paymentMethod !== "razorpay" && (
                       <button
-                        type="button"
-                        onClick={processRazorpayDonation}
-                        disabled={isRazorpayLoading}
-                        className="w-full bg-[#0F766E] hover:bg-[#115E59] disabled:opacity-50 text-white py-3 rounded-xl text-xs font-semibold shadow-sm transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
+                        type="submit"
+                        className="w-full bg-[#0F766E] hover:bg-[#115E59] text-white py-3 rounded-xl text-xs font-semibold shadow-sm transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
                       >
                         <Lock className="w-3.5 h-3.5" />
-                        <span>{isRazorpayLoading ? "Initializing Razorpay..." : `Pay ₹${donationAmount.toLocaleString()} with Razorpay`}</span>
+                        <span>Complete Escrow Deposit</span>
                       </button>
-                    </div>
-                  ) : (
-                    <DonateOnChain
-                      campaignId={Math.max(
-                        1,
-                        campaigns.findIndex(
-                          (c) => selectedCampaign && (c.id === selectedCampaign.id || c.title === selectedCampaign.title)
-                        ) + 1
-                      )}
-                      onSuccess={handleOnChainSuccess}
-                      donationAmountInInr={donationAmount}
-                    />
-                  )}
-                </form>
-              )}
+                    )}
+                  </form>
+                )}
+              </motion.div>
             </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+          )}
+        </AnimatePresence>
 
-      {/* MODAL: 80G CERTIFICATE */}
-      <AnimatePresence>
-        {selectedReceipt && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 overflow-y-auto bg-[#111827]/60 backdrop-blur-xs flex items-center justify-center p-4"
-          >
+        {/* MODAL: 80G CERTIFICATE */}
+        <AnimatePresence>
+          {selectedReceipt && (
             <motion.div
-              initial={{ opacity: 0, scale: 0.97, y: 8 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.97, y: 8 }}
-              className="bg-white rounded-2xl border border-[#E5E7EB] max-w-xl w-full p-7 space-y-6 shadow-2xl relative"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="fixed inset-0 z-50 overflow-y-auto bg-[#111827]/60 backdrop-blur-xs flex items-center justify-center p-4"
             >
-              <button
-                type="button"
-                onClick={() => setSelectedReceipt(null)}
-                className="absolute right-5 top-5 p-2 text-[#6B7280] hover:text-[#111827] rounded-xl hover:bg-[#F3F1EC] transition-colors cursor-pointer"
+              <motion.div
+                initial={{ opacity: 0, scale: 0.97, y: 8 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.97, y: 8 }}
+                className="bg-white rounded-2xl border border-[#E5E7EB] max-w-xl w-full p-7 space-y-6 shadow-2xl relative"
               >
-                <X className="w-5 h-5" />
-              </button>
-
-              <div className="text-center border-b border-[#E5E7EB] pb-5">
-                <div className="w-11 h-11 bg-[#F0FDFA] border border-[#CCFBF1] text-[#0F766E] rounded-xl flex items-center justify-center mx-auto mb-3">
-                  <ShieldCheck className="w-6 h-6" />
-                </div>
-                <span className="text-[11px] font-mono font-semibold text-[#0F766E] uppercase tracking-wider block">
-                  {selectedReceipt.taxExemptionCode}
-                </span>
-                <h3 className="text-lg font-bold text-[#111827] mt-1">80G Medical Tax Exemption Certificate</h3>
-                <p className="text-xs text-[#6B7280] mt-0.5">Certified Digital ERP Healthcare Contribution Receipt</p>
-              </div>
-
-              <div className="space-y-3 text-xs bg-[#FAF9F6] p-5 rounded-xl border border-[#E5E7EB]">
-                <div className="flex justify-between border-b border-[#E5E7EB] pb-2">
-                  <span className="text-[#6B7280]">Receipt ID</span>
-                  <span className="font-mono font-semibold text-[#111827]">{selectedReceipt.receiptId}</span>
-                </div>
-                <div className="flex justify-between border-b border-[#E5E7EB] pb-2">
-                  <span className="text-[#6B7280]">Supporter</span>
-                  <span className="font-semibold text-[#111827]">{selectedReceipt.donorName}</span>
-                </div>
-                <div className="flex justify-between border-b border-[#E5E7EB] pb-2">
-                  <span className="text-[#6B7280]">Patient Beneficiary</span>
-                  <span className="font-semibold text-[#111827]">
-                    {selectedReceipt.patientName} ({selectedReceipt.patientId})
-                  </span>
-                </div>
-                <div className="flex justify-between border-b border-[#E5E7EB] pb-2">
-                  <span className="text-[#6B7280]">Hospital Node</span>
-                  <span className="font-semibold text-[#111827]">{selectedReceipt.hospitalName}</span>
-                </div>
-                <div className="flex justify-between border-b border-[#E5E7EB] pb-2">
-                  <span className="text-[#6B7280]">Diagnostic Standard</span>
-                  <span className="font-mono text-[#0F766E] font-semibold">
-                    {selectedReceipt.disease} ({selectedReceipt.icdCode})
-                  </span>
-                </div>
-                <div className="flex justify-between border-b border-[#E5E7EB] pb-2">
-                  <span className="text-[#6B7280]">Ledger Hash</span>
-                  <span className="font-mono text-[#4B5563] text-[11px] truncate max-w-[220px]">
-                    {selectedReceipt.txHash}
-                  </span>
-                </div>
-                <div className="flex justify-between pt-1 tabular-nums">
-                  <span className="text-[#111827] font-bold">Contribution Amount</span>
-                  <span className="text-sm font-bold text-[#059669]">
-                    ₹{selectedReceipt.amountInr.toLocaleString()} ({selectedReceipt.amountEth})
-                  </span>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-3 pt-1">
                 <button
                   type="button"
                   onClick={() => setSelectedReceipt(null)}
-                  className="flex-1 py-3 bg-[#F3F1EC] hover:bg-[#E5E7EB] text-[#111827] text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+                  className="absolute right-5 top-5 p-2 text-[#6B7280] hover:text-[#111827] rounded-xl hover:bg-[#F3F1EC] transition-colors cursor-pointer"
                 >
-                  Close
+                  <X className="w-5 h-5" />
                 </button>
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="flex-1 py-3 bg-[#0F766E] hover:bg-[#115E59] text-white text-xs font-semibold rounded-xl shadow-sm transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <Printer className="w-4 h-4" />
-                  <span>Print / Save PDF</span>
-                </button>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
 
-      {/* Console Footer */}
-      <footer className="max-w-6xl w-full mx-auto px-4 sm:px-8 py-6 border-t border-[#E2E8F0] flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#64748B]">
-        <p>&copy; {new Date().getFullYear()} MediTrust Clinical Console &middot; 3-Tranche Medical Escrow</p>
-        <div className="flex items-center gap-5">
-          <Link href="/" className="hover:text-[#0F172A] transition-colors">
-            Overview
-          </Link>
-          <Link href="/login" className="hover:text-[#0F172A] transition-colors">
-            Portal Sign In
-          </Link>
-        </div>
-      </footer>
+                <div className="text-center border-b border-[#E5E7EB] pb-5">
+                  <div className="w-11 h-11 bg-[#F0FDFA] border border-[#CCFBF1] text-[#0F766E] rounded-xl flex items-center justify-center mx-auto mb-3">
+                    <ShieldCheck className="w-6 h-6" />
+                  </div>
+                  <span className="text-[11px] font-mono font-semibold text-[#0F766E] uppercase tracking-wider block">
+                    {selectedReceipt.taxExemptionCode}
+                  </span>
+                  <h3 className="text-lg font-bold text-[#111827] mt-1">80G Medical Tax Exemption Certificate</h3>
+                  <p className="text-xs text-[#6B7280] mt-0.5">Certified Digital ERP Healthcare Contribution Receipt</p>
+                </div>
+
+                <div className="space-y-3 text-xs bg-[#FAF9F6] p-5 rounded-xl border border-[#E5E7EB]">
+                  <div className="flex justify-between border-b border-[#E5E7EB] pb-2">
+                    <span className="text-[#6B7280]">Receipt ID</span>
+                    <span className="font-mono font-semibold text-[#111827]">{selectedReceipt.receiptId}</span>
+                  </div>
+                  <div className="flex justify-between border-b border-[#E5E7EB] pb-2">
+                    <span className="text-[#6B7280]">Supporter</span>
+                    <span className="font-semibold text-[#111827]">{selectedReceipt.donorName}</span>
+                  </div>
+                  <div className="flex justify-between border-b border-[#E5E7EB] pb-2">
+                    <span className="text-[#6B7280]">Patient Beneficiary</span>
+                    <span className="font-semibold text-[#111827]">
+                      {selectedReceipt.patientName} ({selectedReceipt.patientId})
+                    </span>
+                  </div>
+                  <div className="flex justify-between border-b border-[#E5E7EB] pb-2">
+                    <span className="text-[#6B7280]">Hospital Node</span>
+                    <span className="font-semibold text-[#111827]">{selectedReceipt.hospitalName}</span>
+                  </div>
+                  <div className="flex justify-between border-b border-[#E5E7EB] pb-2">
+                    <span className="text-[#6B7280]">Diagnostic Standard</span>
+                    <span className="font-mono text-[#0F766E] font-semibold">
+                      {selectedReceipt.disease} ({selectedReceipt.icdCode})
+                    </span>
+                  </div>
+                  <div className="flex justify-between border-b border-[#E5E7EB] pb-2">
+                    <span className="text-[#6B7280]">Ledger Hash</span>
+                    <span className="font-mono text-[#4B5563] text-[11px] truncate max-w-[220px]">
+                      {selectedReceipt.txHash}
+                    </span>
+                  </div>
+                  <div className="flex justify-between pt-1 tabular-nums">
+                    <span className="text-[#111827] font-bold">Contribution Amount</span>
+                    <span className="text-sm font-bold text-[#059669]">
+                      ₹{selectedReceipt.amountInr.toLocaleString()} ({selectedReceipt.amountEth})
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-3 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedReceipt(null)}
+                    className="flex-1 py-3 bg-[#F3F1EC] hover:bg-[#E5E7EB] text-[#111827] text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="flex-1 py-3 bg-[#0F766E] hover:bg-[#115E59] text-white text-xs font-semibold rounded-xl shadow-sm transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Printer className="w-4 h-4" />
+                    <span>Print / Save PDF</span>
+                  </button>
+                </div>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Console Footer */}
+        <footer className="max-w-6xl w-full mx-auto px-4 sm:px-8 py-6 border-t border-[#E2E8F0] flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#64748B]">
+          <p>&copy; {new Date().getFullYear()} MediTrust Clinical Console &middot; 3-Tranche Medical Escrow</p>
+          <div className="flex items-center gap-5">
+            <Link href="/" className="hover:text-[#0F172A] transition-colors">
+              Overview
+            </Link>
+            <Link href="/login" className="hover:text-[#0F172A] transition-colors">
+              Portal Sign In
+            </Link>
+          </div>
+        </footer>
       </div>
     </div>
   );
