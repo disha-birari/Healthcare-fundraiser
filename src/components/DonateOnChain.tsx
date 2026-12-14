@@ -24,6 +24,7 @@ export default function DonateOnChain({ campaignId, onSuccess, donationAmountInI
   // Convert INR to approximate ETH (1 ETH = ~₹300,000)
   const inrToEthRate = 300000;
   const [customEthAmount, setCustomEthAmount] = useState<string | null>(null);
+  const [localError, setLocalError] = useState<string | null>(null);
   const calculatedEth = Math.max(0.0001, donationAmountInInr / inrToEthRate).toFixed(4);
   const ethAmount = customEthAmount !== null ? customEthAmount : calculatedEth;
 
@@ -52,14 +53,15 @@ export default function DonateOnChain({ campaignId, onSuccess, donationAmountInI
   };
 
   const handleDonate = async () => {
+    setLocalError(null);
     if (!isConnected) {
-      alert("Please connect your Web3 wallet first.");
+      setLocalError("Please connect your Web3 wallet first.");
       return;
     }
 
     const parsedNumeric = Number(ethAmount);
     if (!ethAmount || !Number.isFinite(parsedNumeric) || parsedNumeric <= 0) {
-      alert("Please enter a valid ETH donation amount greater than zero.");
+      setLocalError("Please enter a valid ETH donation amount greater than zero.");
       return;
     }
 
@@ -75,7 +77,7 @@ export default function DonateOnChain({ campaignId, onSuccess, donationAmountInI
     } catch (err: unknown) {
       console.error("Failed to execute on-chain transaction:", err);
       const msg = err instanceof Error ? err.message : "Transaction execution failed.";
-      alert(msg);
+      setLocalError(msg);
     }
   };
 
@@ -164,18 +166,20 @@ export default function DonateOnChain({ campaignId, onSuccess, donationAmountInI
             </div>
           )}
 
-          {error && (
+          {(localError || error) && (
             <div className="bg-rose-50 border border-rose-200 p-3 rounded-xl text-[11px] text-rose-800 leading-snug space-y-1">
               <span className="font-semibold flex items-center gap-1.5">
                 <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
                 <span>Transaction Error</span>
               </span>
               <p>
-                {error.message.includes("User rejected")
+                {localError
+                  ? localError
+                  : error?.message.includes("User rejected")
                   ? "Transaction was canceled in your wallet."
-                  : error.message.includes("Nonce") || error.message.includes("nonce") || error.message.includes("Internal JSON-RPC error")
+                  : error?.message.includes("Nonce") || error?.message.includes("nonce") || error?.message.includes("Internal JSON-RPC error")
                   ? "Wallet nonce mismatch. Fix: MetaMask → Settings → Advanced → Clear activity tab data."
-                  : error.message.slice(0, 150) + "..."}
+                  : (error?.message || "").slice(0, 150) + "..."}
               </p>
             </div>
           )}

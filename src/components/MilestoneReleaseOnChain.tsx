@@ -36,6 +36,7 @@ export default function MilestoneReleaseOnChain({
   const isSupportedChain = chainId === hardhat.id || chainId === sepolia.id;
   const [activeActionStep, setActiveActionStep] = useState<number | null>(null);
   const [isVerifying, setIsVerifying] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
   const handledHashRef = useRef<string | null>(null);
 
   const handleDirectConnect = () => {
@@ -67,8 +68,9 @@ export default function MilestoneReleaseOnChain({
   }, [isSuccess, hash, isVerifying, activeActionStep, onVerifiedOnChain, onTrancheReleased]);
 
   const handleVerifyOnChain = async () => {
+    setLocalError(null);
     if (!isConnected) {
-      alert("Please connect your Web3 wallet first.");
+      setLocalError("Please connect your Web3 wallet first.");
       return;
     }
     setIsVerifying(true);
@@ -84,17 +86,18 @@ export default function MilestoneReleaseOnChain({
       console.error("Verification transaction failed:", err);
       setIsVerifying(false);
       const msg = err instanceof Error ? err.message : "On-chain verification execution failed.";
-      alert(msg);
+      setLocalError(msg);
     }
   };
 
   const handleReleaseTranche = async (step: number) => {
+    setLocalError(null);
     if (!isConnected) {
-      alert("Please connect your Web3 wallet first.");
+      setLocalError("Please connect your Web3 wallet first.");
       return;
     }
     if (!isHospitalVerified) {
-      alert("Campaign must be hospital-verified before releasing milestone escrow tranches.");
+      setLocalError("Campaign must be hospital-verified before releasing milestone escrow tranches.");
       return;
     }
 
@@ -112,7 +115,7 @@ export default function MilestoneReleaseOnChain({
       console.error("Tranche release transaction failed:", err);
       setActiveActionStep(null);
       const msg = err instanceof Error ? err.message : "On-chain milestone release failed.";
-      alert(msg);
+      setLocalError(msg);
     }
   };
 
@@ -287,12 +290,16 @@ export default function MilestoneReleaseOnChain({
             </div>
           )}
 
-          {error && (
+          {(localError || error) && (
             <div className="text-[11px] text-rose-800 leading-snug bg-rose-50 p-3 rounded-xl border border-rose-200 flex items-start gap-2">
               <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0 mt-0.5" />
               <div>
                 <strong>Error:</strong>{' '}
-                {error.message.includes("User rejected") ? "Transaction rejected in wallet." : error.message}
+                {localError
+                  ? localError
+                  : error?.message.includes("User rejected")
+                  ? "Transaction rejected in wallet."
+                  : error?.message}
               </div>
             </div>
           )}
