@@ -2277,38 +2277,38 @@ export default function DashboardPage() {
                     </div>
                   </div>
 
-                  {selectedAmbulanceId === "amb_01" && (
+                  {ambulances.length > 0 && selectedAmbulanceId && (
                     <div className="surface-card p-5 rounded-2xl space-y-4">
                       <div>
-                        <h3 className="text-xs font-bold text-[#111827] uppercase tracking-wider font-mono">
-                          Emergency Routing Simulator
+                        <h3 className="text-xs font-bold text-[#0F172A] uppercase tracking-wider font-mono">
+                          Emergency Dispatch Control
                         </h3>
-                        <p className="text-[11px] text-[#6B7280] mt-1">
-                          Route Ramesh Kumar&apos;s vehicle from Santacruz to the selected destination hospital.
+                        <p className="text-[11px] text-[#64748B] mt-1">
+                          Route {ambulances.find((a) => a.id === selectedAmbulanceId)?.driverName || "selected unit"} to the selected destination hospital.
                         </p>
                       </div>
 
                       {(() => {
-                        const amb = ambulances.find((a) => a.id === "amb_01");
+                        const amb = ambulances.find((a) => a.id === selectedAmbulanceId);
                         const step = amb?.step || 0;
                         const percent = Math.round((step / 10) * 100);
 
                         return (
                           <div className="space-y-1.5">
-                            <div className="flex justify-between text-[11px] font-semibold text-[#4B5563] tabular-nums">
+                            <div className="flex justify-between text-[11px] font-semibold text-[#475569] tabular-nums">
                               <span>Transit Progress</span>
                               <span>{percent}%</span>
                             </div>
-                            <div className="w-full bg-[#F3F1EC] h-1.5 rounded-full overflow-hidden">
+                            <div className="w-full bg-[#F1F5F9] h-1.5 rounded-full overflow-hidden">
                               <div
                                 className="bg-[#0F766E] h-full rounded-full transition-all duration-300"
                                 style={{ width: `${percent}%` }}
                               />
                             </div>
-                            <div className="flex justify-between text-[10px] text-[#6B7280] font-mono">
-                              <span>Santacruz Depot</span>
+                            <div className="flex justify-between text-[10px] text-[#64748B] font-mono">
+                              <span>{amb?.vehicleNumber || "Unit"}</span>
                               <span className="truncate max-w-[150px]">
-                                {mumbaiHospitals.find((h) => h.id === selectedHospitalId)?.name || "Hospital"}
+                                {hospitals.find((h) => h.id === selectedHospitalId)?.name || "Select Hospital"}
                               </span>
                             </div>
                           </div>
@@ -2322,7 +2322,7 @@ export default function DashboardPage() {
                             onClick={stopTransitSimulation}
                             className="w-full bg-rose-600 hover:bg-rose-700 text-white py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
                           >
-                            Stop Simulation
+                            Abort &amp; Standby
                           </button>
                         ) : (
                           <button
@@ -2330,18 +2330,46 @@ export default function DashboardPage() {
                             onClick={startTransitSimulation}
                             className="w-full bg-[#0F766E] hover:bg-[#115E59] text-white py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
                           >
-                            Dispatch &amp; Simulate
+                            Dispatch Selected Unit
                           </button>
                         )}
                       </div>
                     </div>
                   )}
 
-                  {selectedAmbulanceId === "amb_02" && (
-                    <div className="surface-card p-5 rounded-2xl text-center text-xs text-[#6B7280]">
-                      Ambulance MH-02-BY-5678 is stationed at base depot. Select MH-01-AX-1234 to run live routing vectors.
-                    </div>
-                  )}
+                  {/* Register New Ambulance Unit */}
+                  <form onSubmit={registerAmbulance} className="surface-card p-5 rounded-2xl space-y-3">
+                    <h3 className="text-xs font-bold text-[#0F172A] uppercase tracking-wider font-mono">
+                      Register Ambulance Unit
+                    </h3>
+                    <input
+                      type="text"
+                      placeholder="Vehicle No. (e.g. MH-01-AX-9001)"
+                      value={newAmbVehicle}
+                      onChange={(e) => setNewAmbVehicle(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] text-xs font-mono focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Driver Name"
+                      value={newAmbDriver}
+                      onChange={(e) => setNewAmbDriver(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] text-xs focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Driver Phone"
+                      value={newAmbPhone}
+                      onChange={(e) => setNewAmbPhone(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] text-xs focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                    />
+                    <button
+                      type="submit"
+                      className="w-full py-2 bg-[#0F172A] hover:bg-[#1E293B] text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+                    >
+                      Add to Live Fleet
+                    </button>
+                  </form>
                 </div>
 
                 {/* Map & Hospital Locator */}
@@ -2364,7 +2392,7 @@ export default function DashboardPage() {
 
                     {(() => {
                       const selectedAmb = ambulances.find((a) => a.id === selectedAmbulanceId);
-                      const selectedHosp = mumbaiHospitals.find((h) => h.id === selectedHospitalId);
+                      const selectedHosp = hospitals.find((h) => h.id === selectedHospitalId);
 
                       return selectedAmb ? (
                         <LiveMap
@@ -2406,8 +2434,20 @@ export default function DashboardPage() {
                       </div>
                     </div>
 
-                    {(() => {
-                      const filtered = mumbaiHospitals.filter(
+                    {hospitals.length === 0 ? (
+                      <div className="py-8 text-center space-y-3">
+                        <p className="text-xs text-[#64748B]">No partner hospitals registered in Firestore yet.</p>
+                        <button
+                          type="button"
+                          onClick={seedDemoWorkspace}
+                          disabled={isSeeding}
+                          className="px-4 py-2 bg-[#0F766E] hover:bg-[#115E59] text-white rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50"
+                        >
+                          {isSeeding ? "Initializing..." : "Initialize Hospital & Fleet Network"}
+                        </button>
+                      </div>
+                    ) : (() => {
+                      const filtered = hospitals.filter(
                         (h) =>
                           h.name.toLowerCase().includes(hospitalSearchQuery.toLowerCase()) ||
                           h.address.toLowerCase().includes(hospitalSearchQuery.toLowerCase())
@@ -2473,6 +2513,7 @@ export default function DashboardPage() {
                                   <button
                                     type="button"
                                     onClick={async () => {
+                                      if (!h.id) return;
                                       setSelectedHospitalId(h.id);
                                       await addDoc(collection(db, "logs"), {
                                         type: "transit",
@@ -2691,17 +2732,27 @@ export default function DashboardPage() {
                       <label className="text-[11px] font-semibold text-[#4B5563] block mb-1.5">
                         Target Hospital Facility
                       </label>
-                      <select
-                        value={triageHospital}
-                        onChange={(e) => setTriageHospital(e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] text-xs focus:outline-none focus:ring-2 focus:ring-[#0F766E] bg-white"
-                      >
-                        {mumbaiHospitals.map((h) => (
-                          <option key={h.id} value={h.name}>
-                            {h.name}
-                          </option>
-                        ))}
-                      </select>
+                      {hospitals.length > 0 ? (
+                        <select
+                          value={triageHospital}
+                          onChange={(e) => setTriageHospital(e.target.value)}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] text-xs focus:outline-none focus:ring-2 focus:ring-[#0F766E] bg-white"
+                        >
+                          {hospitals.map((h) => (
+                            <option key={h.id} value={h.name}>
+                              {h.name}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          type="text"
+                          placeholder="Enter hospital facility name"
+                          value={triageHospital}
+                          onChange={(e) => setTriageHospital(e.target.value)}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] text-xs focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                        />
+                      )}
                     </div>
 
                     <label className="flex items-center justify-between p-3 bg-[#FAF9F6] rounded-xl border border-[#E5E7EB] cursor-pointer">
@@ -2911,10 +2962,12 @@ export default function DashboardPage() {
                     <span className="text-slate-400 uppercase block text-[10px]">Treatment Status</span>
                     <div className="flex items-center gap-2 mt-1">
                       <span className="w-2 h-2 rounded-full bg-teal-400" />
-                      <span className="font-semibold text-white text-xs">{surgeryStatus}</span>
+                      <span className="font-semibold text-white text-xs">
+                        {selectedCampaign.surgeryStatus || "Scheduled"}
+                      </span>
                     </div>
                     <span className="text-slate-400 block text-[10px] mt-1">
-                      Splits: Surgery {expenseBreakdown.surgery}%, Medicine {expenseBreakdown.medicines}%, ICU {expenseBreakdown.icu}%
+                      Splits: Surgery {(selectedCampaign.expenseBreakdown || expenseBreakdown).surgery}%, Medicine {(selectedCampaign.expenseBreakdown || expenseBreakdown).medicines}%, ICU {(selectedCampaign.expenseBreakdown || expenseBreakdown).icu}%
                     </span>
                   </div>
                 </div>
