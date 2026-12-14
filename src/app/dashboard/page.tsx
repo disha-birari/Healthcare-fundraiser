@@ -5,11 +5,10 @@ import Link from "next/link";
 import { collection, doc, addDoc, updateDoc, onSnapshot, query, orderBy } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import dynamic from "next/dynamic";
-import Image from "next/image";
 import { motion, AnimatePresence } from "framer-motion";
 import DonateOnChain from "@/components/DonateOnChain";
 import MilestoneReleaseOnChain from "@/components/MilestoneReleaseOnChain";
-import { getEtherscanTxUrl, INR_TO_ETH_RATE, MERCHANT_UPI_ID } from "@/lib/web3Config";
+import { getEtherscanTxUrl, INR_TO_ETH_RATE } from "@/lib/web3Config";
 import { ConnectButton } from "@rainbow-me/rainbowkit";
 import {
   HeartHandshake,
@@ -27,8 +26,6 @@ import {
   MapPin,
   Printer,
   Lock,
-  CreditCard,
-  QrCode,
   Link2,
   X,
   ExternalLink,
@@ -49,10 +46,6 @@ import {
   calculateTrustScore,
   getPredictiveIndicator,
   calculateTriageMetrics,
-  defaultCampaigns,
-  defaultDonors,
-  defaultLogs,
-  defaultReceipts,
 } from "@/lib/db";
 
 export interface Ambulance {
@@ -77,14 +70,6 @@ export type AuditedCampaign = Campaign & {
 };
 
 const LiveMap = dynamic(() => import("@/components/LiveMap"), { ssr: false });
-
-const initialHospitalsSeed: Omit<HospitalNode, "id">[] = [
-  { name: "SevenHills Hospital, Marol", lat: 19.1156, lng: 72.8785, phone: "+91 22 6767 6767", address: "Marol Maroshi Road, Andheri East" },
-  { name: "Kokilaben Dhirubhai Ambani Hospital, Andheri", lat: 19.1312, lng: 72.8252, phone: "+91 22 3099 9999", address: "Four Bungalows, Andheri West" },
-  { name: "Lilavati Hospital & Research Centre, Bandra", lat: 19.0506, lng: 72.8277, phone: "+91 22 2675 1000", address: "A.S. Road, Bandra West" },
-  { name: "Fortis Hospital, Mulund", lat: 19.1678, lng: 72.9554, phone: "+91 22 4111 4111", address: "Mulund Goregaon Link Road" },
-  { name: "Apollo Hospitals, Navi Mumbai", lat: 19.0194, lng: 73.0180, phone: "+91 22 3350 3350", address: "Parsik Hill Road, Sector 23, Belapur" },
-];
 
 function getDistanceFromLatLonInKm(lat1: number, lon1: number, lat2: number, lon2: number) {
   const R = 6371;
@@ -167,7 +152,6 @@ export default function DashboardPage() {
   const [logs, setLogs] = useState<ActivityLog[]>([]);
   const [receipts, setReceipts] = useState<MedicalReceipt[]>([]);
   const [selectedReceipt, setSelectedReceipt] = useState<MedicalReceipt | null>(null);
-  const [isSeeding, setIsSeeding] = useState(false);
 
   // AI Triage Form States
   const [triagePatientName, setTriagePatientName] = useState("");
@@ -219,16 +203,10 @@ export default function DashboardPage() {
   const [thankYouBanner, setThankYouBanner] = useState("");
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [isSuccessAnimation, setIsSuccessAnimation] = useState(false);
-  const [gatewayStep, setGatewayStep] = useState<number>(0);
 
   // Real-time Transaction & Calling states
-  const [paymentMethod, setPaymentMethod] = useState<"razorpay" | "upi" | "card" | "blockchain">("razorpay");
+  const [paymentMethod, setPaymentMethod] = useState<"razorpay" | "blockchain">("razorpay");
   const [isRazorpayLoading, setIsRazorpayLoading] = useState(false);
-  const [upiId, setUpiId] = useState("");
-  const [cardNumber, setCardNumber] = useState("");
-  const [cardExpiry, setCardExpiry] = useState("");
-  const [cardCvv, setCardCvv] = useState("");
-  const [cardHolder, setCardHolder] = useState("");
   const [latestTxHash, setLatestTxHash] = useState("");
   const [isReceiptView, setIsReceiptView] = useState(false);
   const [liveGpsWatchId, setLiveGpsWatchId] = useState<number | null>(null);
@@ -350,68 +328,6 @@ export default function DashboardPage() {
     }
   }, [adminCampaignId, campaigns]);
 
-  const seedDemoWorkspace = async () => {
-    if (isSeeding) return;
-    setIsSeeding(true);
-    try {
-      if (campaigns.length === 0) {
-        for (const c of defaultCampaigns) {
-          await addDoc(collection(db, "campaigns"), {
-            ...c,
-            surgeryStatus: "Scheduled",
-            expenseBreakdown: { surgery: 60, medicines: 20, icu: 20 },
-          });
-        }
-      }
-      if (donors.length === 0) {
-        for (const d of defaultDonors) {
-          await addDoc(collection(db, "donors"), d);
-        }
-      }
-      if (logs.length === 0) {
-        for (const l of defaultLogs) {
-          await addDoc(collection(db, "logs"), l);
-        }
-      }
-      if (receipts.length === 0) {
-        for (const r of defaultReceipts) {
-          await addDoc(collection(db, "receipts"), r);
-        }
-      }
-      if (hospitals.length === 0) {
-        for (const h of initialHospitalsSeed) {
-          await addDoc(collection(db, "hospitals"), h);
-        }
-      }
-      if (ambulances.length === 0) {
-        await addDoc(collection(db, "ambulances"), {
-          vehicleNumber: "MH-01-AX-1234",
-          driverName: "Ramesh Kumar",
-          driverPhone: "+91 98765 43210",
-          lat: 19.0760,
-          lng: 72.8777,
-          status: "Standby",
-          step: 0,
-        });
-        await addDoc(collection(db, "ambulances"), {
-          vehicleNumber: "MH-02-BY-5678",
-          driverName: "Sanjay Patil",
-          driverPhone: "+91 98765 01234",
-          lat: 19.1025,
-          lng: 72.8850,
-          status: "Standby",
-          step: 0,
-        });
-      }
-      showToast("Sample records written to Firestore in real time.", "success");
-    } catch (err) {
-      console.error("Seeding failed:", err);
-      showToast("Failed to write sample records to Firestore.", "error");
-    } finally {
-      setIsSeeding(false);
-    }
-  };
-
   const handleDocumentParse = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -490,21 +406,9 @@ export default function DashboardPage() {
 
     const pinataJwt = process.env.NEXT_PUBLIC_PINATA_JWT || "";
 
-    if (pinataJwt.trim() === "" || pinataJwt === "mock-jwt-presentation-bypass") {
-      setTimeout(() => {
-        const mockHash =
-          "Qm" +
-          Array.from({ length: 44 }, () =>
-            "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"[Math.floor(Math.random() * 58)]
-          ).join("");
-
-        const simulatedUrl = `https://gateway.pinata.cloud/ipfs/${mockHash}`;
-        setIpfsUrl(simulatedUrl);
-        setIpfsCid(mockHash);
-        setHasDocument(true);
-        setIsIpfsUploading(false);
-        showToast("Document pinned to IPFS (sandbox mode).", "success");
-      }, 1200);
+    if (!pinataJwt || pinataJwt.trim() === "") {
+      setIsIpfsUploading(false);
+      showToast("Configure NEXT_PUBLIC_PINATA_JWT in .env.local to pin documents to IPFS.", "error");
       return;
     }
 
@@ -598,11 +502,6 @@ export default function DashboardPage() {
     setDonorName("");
     setDonorEmail("");
     setThankYouBanner("");
-    setUpiId("");
-    setCardNumber("");
-    setCardExpiry("");
-    setCardCvv("");
-    setCardHolder("");
     setLatestTxHash("");
     setIsReceiptView(false);
     setPaymentMethod("razorpay");
@@ -823,62 +722,6 @@ export default function DashboardPage() {
       setIsSuccessAnimation(false);
       setIsReceiptView(true);
     }, 1000);
-  };
-
-  const processMockDonation = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (paymentMethod === "blockchain" || paymentMethod === "razorpay") return;
-    if (!donorName || !donorEmail) {
-      showToast("Please enter your full name and email address.", "error");
-      return;
-    }
-    if (donationAmount <= 0 || !selectedCampaign) return;
-
-    if (paymentMethod === "upi") {
-      if (!upiId || !upiId.includes("@")) {
-        showToast("Please enter a valid UPI ID (e.g. name@bank).", "error");
-        return;
-      }
-    } else {
-      if (!cardNumber || cardNumber.length < 12) {
-        showToast("Please enter a valid card number.", "error");
-        return;
-      }
-      if (!cardExpiry || !cardExpiry.includes("/")) {
-        showToast("Please enter card expiry date (MM/YY).", "error");
-        return;
-      }
-      if (!cardCvv || cardCvv.length < 3) {
-        showToast("Please enter a valid 3-digit CVV.", "error");
-        return;
-      }
-    }
-
-    setIsSuccessAnimation(true);
-
-    try {
-      const txHash =
-        "0x" +
-        Array.from({ length: 40 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
-
-      await recordCompletedDonation(txHash, paymentMethod, paymentMethod.toUpperCase());
-
-      setGatewayStep(0);
-      let currentStep = 0;
-      const interval = setInterval(() => {
-        currentStep++;
-        setGatewayStep(currentStep);
-        if (currentStep >= 4) {
-          clearInterval(interval);
-          setIsSuccessAnimation(false);
-          setIsReceiptView(true);
-        }
-      }, 750);
-    } catch (err) {
-      console.error("Donation failed:", err);
-      showToast("Cloud sync failed. Verification of transaction failed.", "error");
-      setIsSuccessAnimation(false);
-    }
   };
 
   const toggleVerification = async (campaignId: string) => {
@@ -1548,14 +1391,6 @@ export default function DashboardPage() {
                         className="px-4 py-2 bg-[#0F766E] hover:bg-[#115E59] text-white rounded-lg text-xs font-semibold cursor-pointer"
                       >
                         Create Appeal
-                      </button>
-                      <button
-                        type="button"
-                        onClick={seedDemoWorkspace}
-                        disabled={isSeeding}
-                        className="px-4 py-2 bg-white border border-[#E2E8F0] hover:bg-[#F8FAFC] text-[#0F172A] rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50"
-                      >
-                        {isSeeding ? "Seeding Firestore..." : "Load Sample Data to Firestore"}
                       </button>
                     </div>
                   )}
@@ -2644,16 +2479,9 @@ export default function DashboardPage() {
                     </div>
 
                     {hospitals.length === 0 ? (
-                      <div className="py-8 text-center space-y-3">
+                      <div className="py-8 text-center space-y-2">
                         <p className="text-xs text-[#64748B]">No partner hospitals registered in Firestore yet.</p>
-                        <button
-                          type="button"
-                          onClick={seedDemoWorkspace}
-                          disabled={isSeeding}
-                          className="px-4 py-2 bg-[#0F766E] hover:bg-[#115E59] text-white rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50"
-                        >
-                          {isSeeding ? "Initializing..." : "Initialize Hospital & Fleet Network"}
-                        </button>
+                        <p className="text-[11px] text-[#94A3B8]">Add hospital documents to the <code className="font-mono">hospitals</code> collection in Firestore.</p>
                       </div>
                     ) : (() => {
                       const filtered = hospitals.filter(
@@ -3385,26 +3213,11 @@ export default function DashboardPage() {
               )}
 
               {isSuccessAnimation ? (
-                <div className="py-8 text-center space-y-6 flex flex-col items-center">
+                <div className="py-10 text-center space-y-4 flex flex-col items-center">
                   <Loader2 className="w-10 h-10 text-[#0F766E] animate-spin" />
-                  <div className="w-full space-y-3">
-                    <h3 className="text-sm font-bold text-[#111827] uppercase tracking-wider font-mono">
-                      Escrow Settlement Gateway
-                    </h3>
-                    <div className="bg-[#0B1120] text-emerald-400 p-4 rounded-xl text-[11px] font-mono text-left space-y-2 max-w-sm mx-auto">
-                      <div className={gatewayStep >= 0 ? "opacity-100" : "opacity-30"}>
-                        [CONN] Establishing secure vault link...
-                      </div>
-                      <div className={gatewayStep >= 1 ? "opacity-100" : "opacity-30"}>
-                        [AUTH] Tokenizing payment credentials...
-                      </div>
-                      <div className={gatewayStep >= 2 ? "opacity-100" : "opacity-30"}>
-                        [LOCK] Anchoring milestone escrow...
-                      </div>
-                      <div className={gatewayStep >= 3 ? "opacity-100" : "opacity-30"}>
-                        [SYNC] Broadcasting ledger receipt...
-                      </div>
-                    </div>
+                  <div className="space-y-1">
+                    <h3 className="text-sm font-bold text-[#0F172A]">Verifying Escrow Settlement</h3>
+                    <p className="text-xs text-[#64748B]">Recording transaction &amp; sending 80G receipt...</p>
                   </div>
                 </div>
               ) : isReceiptView ? (
@@ -3501,7 +3314,7 @@ export default function DashboardPage() {
                   </div>
                 </div>
               ) : (
-                <form onSubmit={processMockDonation} className="space-y-4">
+                <form onSubmit={(e) => { e.preventDefault(); if (paymentMethod === "razorpay") processRazorpayDonation(); }} className="space-y-4">
                   <div>
                     <h3 className="text-base font-bold text-[#111827]">Secure Medical Contribution</h3>
                     <p className="text-xs text-[#6B7280] mt-0.5">
@@ -3577,12 +3390,10 @@ export default function DashboardPage() {
                     <span className="text-[11px] font-mono font-semibold text-[#6B7280] block mb-2 uppercase">
                       Settlement Channel
                     </span>
-                    <div className="grid grid-cols-4 gap-1.5 bg-[#F1F5F9] p-1 rounded-xl">
+                    <div className="grid grid-cols-2 gap-1.5 bg-[#F1F5F9] p-1 rounded-xl">
                       {[
-                        { id: "razorpay", label: "Razorpay", icon: ShieldCheck },
-                        { id: "upi", label: "UPI", icon: QrCode },
-                        { id: "card", label: "Card", icon: CreditCard },
-                        { id: "blockchain", label: "Web3", icon: Link2 },
+                        { id: "razorpay", label: "Razorpay (UPI / Card)", icon: ShieldCheck },
+                        { id: "blockchain", label: "Web3 (ETH)", icon: Link2 },
                       ].map((ch) => {
                         const Icon = ch.icon;
                         const active = paymentMethod === ch.id;
@@ -3590,8 +3401,8 @@ export default function DashboardPage() {
                           <button
                             key={ch.id}
                             type="button"
-                            onClick={() => setPaymentMethod(ch.id as "razorpay" | "upi" | "card" | "blockchain")}
-                            className={`py-2 rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-1 cursor-pointer ${active ? "bg-white text-[#0F766E] shadow-2xs" : "text-[#64748B] hover:text-[#0F172A]"
+                            onClick={() => setPaymentMethod(ch.id as "razorpay" | "blockchain")}
+                            className={`py-2 rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${active ? "bg-white text-[#0F766E] shadow-2xs" : "text-[#64748B] hover:text-[#0F172A]"
                               }`}
                           >
                             <Icon className="w-3.5 h-3.5" />
@@ -3621,7 +3432,7 @@ export default function DashboardPage() {
                         <span>{isRazorpayLoading ? "Initializing Razorpay..." : `Pay ₹${donationAmount.toLocaleString()} with Razorpay`}</span>
                       </button>
                     </div>
-                  ) : paymentMethod === "blockchain" ? (
+                  ) : (
                     <DonateOnChain
                       campaignId={Math.max(
                         1,
@@ -3632,132 +3443,6 @@ export default function DashboardPage() {
                       onSuccess={handleOnChainSuccess}
                       donationAmountInInr={donationAmount}
                     />
-                  ) : paymentMethod === "upi" ? (
-                    <div className="bg-[#FAF9F6] border border-[#E5E7EB] rounded-2xl p-4 space-y-3.5">
-                      <div className="flex items-center gap-4">
-                        {(() => {
-                          const upiAddress = MERCHANT_UPI_ID;
-                          const upiLink = `upi://pay?pa=${upiAddress}&pn=MediTrust%20Escrow&am=${donationAmount || 5000
-                            }&cu=INR&tn=MediTrust%20Escrow%20Deposit`;
-                          const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent(
-                            upiLink
-                          )}&color=0F766E`;
-                          return (
-                            <div className="w-16 h-16 bg-white border border-[#E5E7EB] rounded-xl p-1 shrink-0 flex items-center justify-center">
-                              <Image
-                                src={qrCodeUrl}
-                                alt="UPI QR Code"
-                                width={64}
-                                height={64}
-                                unoptimized
-                                className="w-full h-full object-contain rounded"
-                              />
-                            </div>
-                          );
-                        })()}
-                        <div className="text-xs">
-                          <span className="font-semibold text-[#111827] block">Scan UPI QR Code</span>
-                          <p className="text-[11px] text-[#6B7280] mt-0.5">
-                            Scan with GPay, PhonePe, or Paytm to settle ₹{donationAmount.toLocaleString()}.
-                          </p>
-                        </div>
-                      </div>
-
-                      <div>
-                        <label className="text-[11px] font-semibold text-[#4B5563] block mb-1">UPI ID</label>
-                        <input
-                          type="text"
-                          placeholder="e.g. name@okhdfcbank"
-                          value={upiId}
-                          onChange={(e) => setUpiId(e.target.value)}
-                          className="w-full px-3 py-2 bg-white rounded-xl border border-[#E5E7EB] text-xs focus:outline-none focus:ring-2 focus:ring-[#0F766E] font-mono"
-                        />
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="bg-[#FAF9F6] border border-[#E5E7EB] rounded-2xl p-4 space-y-3.5">
-                      {(() => {
-                        let brandName = "SECURE CARD";
-                        if (cardNumber.startsWith("4")) brandName = "VISA";
-                        else if (cardNumber.startsWith("5")) brandName = "MASTERCARD";
-                        else if (cardNumber.startsWith("3")) brandName = "AMEX";
-                        else if (cardNumber.startsWith("6")) brandName = "RUPAY";
-
-                        return (
-                          <div className="w-full h-28 bg-[#0B1120] rounded-xl p-4 text-white flex flex-col justify-between font-mono select-none border border-slate-800">
-                            <div className="flex justify-between items-start">
-                              <span className="text-[10px] text-teal-400 uppercase tracking-wider">MediTrust Card</span>
-                              <span className="text-xs font-bold">{brandName}</span>
-                            </div>
-                            <div className="text-sm tracking-widest text-center">
-                              {cardNumber ? cardNumber.replace(/(\d{4})/g, "$1 ").trim() : "•••• •••• •••• ••••"}
-                            </div>
-                            <div className="flex justify-between text-[10px] text-slate-400">
-                              <span>{cardHolder ? cardHolder.toUpperCase() : "CARDHOLDER"}</span>
-                              <span>{cardExpiry || "MM/YY"}</span>
-                            </div>
-                          </div>
-                        );
-                      })()}
-
-                      <div className="space-y-2.5 text-xs">
-                        <div>
-                          <label className="text-[11px] font-semibold text-[#4B5563] block mb-1">Card Holder</label>
-                          <input
-                            type="text"
-                            placeholder="Name on card"
-                            value={cardHolder}
-                            onChange={(e) => setCardHolder(e.target.value)}
-                            className="w-full px-3 py-2 bg-white rounded-xl border border-[#E5E7EB] focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
-                          />
-                        </div>
-                        <div>
-                          <label className="text-[11px] font-semibold text-[#4B5563] block mb-1">Card Number</label>
-                          <input
-                            type="text"
-                            maxLength={16}
-                            placeholder="4000 1234 5678 9010"
-                            value={cardNumber}
-                            onChange={(e) => setCardNumber(e.target.value)}
-                            className="w-full px-3 py-2 bg-white rounded-xl border border-[#E5E7EB] focus:outline-none focus:ring-2 focus:ring-[#0F766E] font-mono"
-                          />
-                        </div>
-                        <div className="grid grid-cols-2 gap-3">
-                          <div>
-                            <label className="text-[11px] font-semibold text-[#4B5563] block mb-1">Expiry</label>
-                            <input
-                              type="text"
-                              placeholder="MM/YY"
-                              maxLength={5}
-                              value={cardExpiry}
-                              onChange={(e) => setCardExpiry(e.target.value)}
-                              className="w-full px-3 py-2 bg-white rounded-xl border border-[#E5E7EB] focus:outline-none focus:ring-2 focus:ring-[#0F766E] font-mono"
-                            />
-                          </div>
-                          <div>
-                            <label className="text-[11px] font-semibold text-[#4B5563] block mb-1">CVV</label>
-                            <input
-                              type="password"
-                              placeholder="•••"
-                              maxLength={3}
-                              value={cardCvv}
-                              onChange={(e) => setCardCvv(e.target.value)}
-                              className="w-full px-3 py-2 bg-white rounded-xl border border-[#E5E7EB] focus:outline-none focus:ring-2 focus:ring-[#0F766E] font-mono"
-                            />
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {paymentMethod !== "blockchain" && paymentMethod !== "razorpay" && (
-                    <button
-                      type="submit"
-                      className="w-full bg-[#0F766E] hover:bg-[#115E59] text-white py-3 rounded-xl text-xs font-semibold shadow-sm transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
-                    >
-                      <Lock className="w-3.5 h-3.5" />
-                      <span>Complete Escrow Deposit</span>
-                    </button>
                   )}
                 </form>
               )}
