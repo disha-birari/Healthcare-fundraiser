@@ -196,23 +196,23 @@ export function getUrgencyCategory(score: number): {
   if (score >= 80) {
     return {
       label: "Critical",
-      color: "text-[#e66465] dark:text-[#f8a0a1]",
-      bgColor: "bg-[#fdecec] dark:bg-[#3a1a1a]/30",
-      icon: "⚡",
+      color: "text-[#B91C1C]",
+      bgColor: "bg-[#FEF2F2] border border-[#FECACA]",
+      icon: "●",
     };
   } else if (score >= 40) {
     return {
       label: "Moderate",
-      color: "text-[#6b5b95] dark:text-[#b8a4d4]",
-      bgColor: "bg-[#f5f0f8] dark:bg-[#2a1f3a]/30",
-      icon: "⚠️",
+      color: "text-[#B45309]",
+      bgColor: "bg-[#FFFBEB] border border-[#FDE68A]",
+      icon: "●",
     };
   } else {
     return {
       label: "Stable",
-      color: "text-[#87c7a1] dark:text-[#a8d8b9]",
-      bgColor: "bg-[#f0faf5] dark:bg-[#1a3328]/30",
-      icon: "🟢",
+      color: "text-[#047857]",
+      bgColor: "bg-[#ECFDF5] border border-[#A7F3D0]",
+      icon: "●",
     };
   }
 }

@@ -1,14 +1,26 @@
 import type { Metadata } from "next";
+import { Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
+import Web3Providers from "@/components/Web3Providers";
+
+const plusJakarta = Plus_Jakarta_Sans({
+  subsets: ["latin"],
+  variable: "--font-sans",
+  display: "swap",
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  variable: "--font-mono",
+  display: "swap",
+});
 
 export const metadata: Metadata = {
-  title: "MedCare Hospital — Trusted Healthcare Excellence",
+  title: "MediTrust — Verified Clinical Crowdfunding & Escrow",
   description:
-    "MedCare Hospital provides world-class healthcare with compassionate care, advanced technology, and expert physicians. Book your appointment today.",
-  keywords: ["hospital", "healthcare", "medical", "doctor", "appointment"],
+    "AI-audited medical crowdfunding and milestone-based smart contract escrow for verified hospital treatments.",
+  keywords: ["hospital", "healthcare", "medical crowdfunding", "escrow", "clinical audit"],
 };
-
-import Web3Providers from "@/components/Web3Providers";
 
 export default function RootLayout({
   children,
@@ -18,9 +30,9 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className="h-full antialiased font-sans"
+      className={`${plusJakarta.variable} ${jetbrainsMono.variable} h-full antialiased font-sans`}
     >
-      <body className="min-h-full flex flex-col">
+      <body className="min-h-full flex flex-col bg-[#FAF9F6] text-[#111827]">
         <Web3Providers>
           {children}
         </Web3Providers>
@@ -28,4 +40,3 @@ export default function RootLayout({
     </html>
   );
 }
-

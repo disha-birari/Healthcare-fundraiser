@@ -5,29 +5,28 @@ import { MapContainer, TileLayer, Marker, Popup, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 
-// Custom inline SVG data URL icon to guarantee it renders perfectly without relative asset bundling issues
+// Custom inline SVG data URL icons aligned with clinical teal & slate palette
 const medicalCrossIcon = new L.Icon({
-  iconUrl: `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="%236b5b95" stroke="%23ffffff" stroke-width="1.5" width="40" height="40"><circle cx="12" cy="12" r="10" fill="%23fdf8f5" stroke="%236b5b95" stroke-width="2"/><path d="M12 7v10M7 12h10" stroke="%236b5b95" stroke-width="3" stroke-linecap="round"/></svg>`,
+  iconUrl: `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="40" height="40"><circle cx="12" cy="12" r="10" fill="%23FFFFFF" stroke="%230F766E" stroke-width="2"/><path d="M12 7v10M7 12h10" stroke="%230F766E" stroke-width="2.5" stroke-linecap="round"/></svg>`,
   iconSize: [40, 40],
   iconAnchor: [20, 40],
   popupAnchor: [0, -40]
 });
 
 const hospitalIcon = new L.Icon({
-  iconUrl: `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="%2387c7a1" stroke="%23ffffff" stroke-width="1.5" width="40" height="40"><circle cx="12" cy="12" r="10" fill="%23fdf8f5" stroke="%2387c7a1" stroke-width="2"/><path d="M12 7v10M7 12h10" stroke="%2387c7a1" stroke-width="3" stroke-linecap="round"/></svg>`,
+  iconUrl: `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="40" height="40"><circle cx="12" cy="12" r="10" fill="%23ECFDF5" stroke="%23059669" stroke-width="2"/><path d="M12 7v10M7 12h10" stroke="%23059669" stroke-width="2.5" stroke-linecap="round"/></svg>`,
   iconSize: [40, 40],
   iconAnchor: [20, 40],
   popupAnchor: [0, -40]
 });
 
 const userIcon = new L.Icon({
-  iconUrl: `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="%23b8a4d4" stroke="%23ffffff" stroke-width="1.5" width="30" height="30"><circle cx="12" cy="12" r="8" fill="%23b8a4d4" stroke="%23ffffff" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="%23ffffff"/></svg>`,
+  iconUrl: `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="30" height="30"><circle cx="12" cy="12" r="8" fill="%23111827" stroke="%23FFFFFF" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="%23FFFFFF"/></svg>`,
   iconSize: [30, 30],
   iconAnchor: [15, 15],
   popupAnchor: [0, -15]
 });
 
-// Component to dynamically re-center the map when coordinates update
 function ChangeView({ center }: { center: [number, number] }) {
   const map = useMap();
   useEffect(() => {
@@ -48,10 +47,10 @@ interface LiveMapProps {
   userLng?: number;
 }
 
-export default function LiveMap({ 
-  lat, 
-  lng, 
-  driverName = "Driver", 
+export default function LiveMap({
+  lat,
+  lng,
+  driverName = "Driver",
   vehicleNumber = "MH-01-AX-1234",
   hospitalLat,
   hospitalLng,
@@ -62,10 +61,10 @@ export default function LiveMap({
   const position: [number, number] = [lat, lng];
 
   return (
-    <div className="w-full h-96 rounded-2xl overflow-hidden border border-[#e8e0dd] shadow-lg relative z-0">
-      <MapContainer 
-        center={position} 
-        zoom={13} 
+    <div className="w-full h-96 rounded-2xl overflow-hidden border border-[#E5E7EB] shadow-sm relative z-0">
+      <MapContainer
+        center={position}
+        zoom={13}
         scrollWheelZoom={true}
         style={{ width: '100%', height: '100%' }}
       >
@@ -74,14 +73,14 @@ export default function LiveMap({
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
         />
         <ChangeView center={position} />
-        
+
         {/* Ambulance Marker */}
         <Marker position={position} icon={medicalCrossIcon}>
           <Popup>
-            <div className="text-[#1a1a1a] font-sans p-1">
-              <div className="font-bold text-xs uppercase tracking-wide">Ambulance {vehicleNumber}</div>
-              <div className="text-[10px] text-[#7a7a7a] mt-0.5">Driver: {driverName}</div>
-              <div className="text-[9px] font-mono text-[#87c7a1] mt-1">Status: Active Telemetry</div>
+            <div className="text-[#111827] font-sans p-1">
+              <div className="font-semibold text-xs uppercase tracking-wide">Ambulance {vehicleNumber}</div>
+              <div className="text-[11px] text-[#4B5563] mt-0.5">Driver: {driverName}</div>
+              <div className="text-[10px] font-mono text-[#059669] mt-1">Status: Active Telemetry</div>
             </div>
           </Popup>
         </Marker>
@@ -90,9 +89,9 @@ export default function LiveMap({
         {hospitalLat && hospitalLng && (
           <Marker position={[hospitalLat, hospitalLng]} icon={hospitalIcon}>
             <Popup>
-              <div className="text-[#1a1a1a] font-sans p-1">
-                <div className="font-bold text-xs uppercase tracking-wide text-[#6b5b95]">🏥 {hospitalName}</div>
-                <div className="text-[9px] text-[#7a7a7a] mt-0.5">Target Destination Hospital</div>
+              <div className="text-[#111827] font-sans p-1">
+                <div className="font-semibold text-xs text-[#0F766E]">{hospitalName}</div>
+                <div className="text-[10px] text-[#6B7280] mt-0.5">Target Destination Hospital</div>
               </div>
             </Popup>
           </Marker>
@@ -102,9 +101,9 @@ export default function LiveMap({
         {userLat && userLng && (
           <Marker position={[userLat, userLng]} icon={userIcon}>
             <Popup>
-              <div className="text-[#1a1a1a] font-sans p-1">
-                <div className="font-bold text-xs text-[#6b5b95]">📍 You Are Here</div>
-                <div className="text-[9px] text-[#7a7a7a] mt-0.5">Detected GPS Coordinates</div>
+              <div className="text-[#111827] font-sans p-1">
+                <div className="font-semibold text-xs text-[#111827]">Detected Position</div>
+                <div className="text-[10px] text-[#6B7280] mt-0.5">GPS Coordinates</div>
               </div>
             </Popup>
           </Marker>
